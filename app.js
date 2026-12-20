@@ -142,6 +142,7 @@ async function makeThumb(blob, w = 300) {
 }
 async function importEpub(file, status) {
   const title = file.name.replace(/\.epub$/i, "");
+  if (title === "All Covers" && !fav[title]) { fav[title] = Date.now(); save("fav", fav); }   // the covers book starts out saved
   const id = slug(title);
   status(`Copying ${title}…`, 0);
   await wcall({ type: "write", path: `books/${id}.epub`, blob: file }, (p) => status(`Copying ${title}…`, p * 0.8));
@@ -250,7 +251,14 @@ function tileArt(titles, key) {
   return `<div class="art">${fill.map((b) => thumb(b)).join("")}</div>`;
 }
 function empty() {
-  return `<div class="empty"><h1>Your comic shelf is empty</h1><p>Go to Library and tap Import to add your collections (.epub files) and the catalog file.</p><a class="btn primary" href="#/library">Go to Library</a></div>`;
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (ios && !navigator.standalone) return `<div class="empty setup"><h1>Welcome to your Marvel Library</h1>
+    <p><b>First, put the app on your Home Screen:</b> tap the Share button <span class="ico">⬆︎</span> at the top of Safari, then <b>Add to Home Screen</b>, then <b>Add</b>.</p>
+    <p>Then close Safari and open <b>Comic Shelf</b> from your Home Screen to finish setting up.</p></div>`;
+  return `<div class="empty setup"><h1>Welcome to your Marvel Library</h1>
+    <p>Tap the button, open the folder with the comics, tap <b>Select</b> → <b>Select All</b>, then <b>Open</b>.</p>
+    <label class="btn primary">Add the collection<input id="picker" type="file" multiple hidden></label>
+    <div id="importStatus"></div><p class="hint">Everything is copied into the app, so it works offline. Keep the screen on until it finishes.</p></div>`;
 }
 function eras() {
   const E = CAT("eras"); if (E.length) return E;
@@ -325,13 +333,13 @@ const V = {
   home() {
     if (!books.length) return empty();
     const recent = [
-      ...books.filter((b) => prog[b.id] && !(prog[b.id].via && ctxs[prog[b.id].via])).map((b) => ({ t: prog[b.id].t, b })),
+      ...books.filter((b) => prog[b.id] && !prog[b.id].hide && !(prog[b.id].via && ctxs[prog[b.id].via])).map((b) => ({ t: prog[b.id].t, b })),
       ...Object.entries(ctxs).filter(([, x]) => byId(x.id)).map(([k, x]) => ({ t: x.t, k, x, b: byId(x.id) })),
     ].sort((a, z) => z.t - a.t).slice(0, 12);
     const cont = recent.map((r) => {
       const b = r.b, pg = r.x ? r.x.page : prog[b.id].page, ci = chapterAt(b, pg);
-      if (r.x) return `<a class="card ctx" href="javascript:void 0" data-rctx="${esc(r.k)}">${thumb(b, b.chapters[ci].page)}<span class="ctag">${r.x.kind === "ck" ? "Checklist" : "Reading path"}</span>${bar(ctxPct(r.x))}<b>${esc(r.x.name.replace(/ (checklist|reading path)/, ""))}</b><small>${esc(b.chapters[ci].label)}</small></a>`;
-      return `<a class="card" href="javascript:void 0" data-resume="${b.id}">${thumb(b, b.chapters[ci].page)}${bar(bookPct(b))}<b>${esc(b.title)}</b><small>${esc(b.chapters[ci].label)}</small></a>`;
+      if (r.x) return `<a class="card ctx" href="javascript:void 0" data-rctx="${esc(r.k)}"><span class="cx" data-hide="ctx:${esc(r.k)}" role="button" aria-label="Remove from Continue reading">✕</span>${thumb(b, b.chapters[ci].page)}<span class="ctag">${r.x.kind === "ck" ? "Checklist" : "Reading path"}</span>${bar(ctxPct(r.x))}<b>${esc(r.x.name.replace(/ (checklist|reading path)/, ""))}</b><small>${esc(b.chapters[ci].label)}</small></a>`;
+      return `<a class="card ctx" href="javascript:void 0" data-resume="${b.id}"><span class="cx" data-hide="book:${b.id}" role="button" aria-label="Remove from Continue reading">✕</span>${thumb(b, b.chapters[ci].page)}${bar(bookPct(b))}<b>${esc(b.title)}</b><small>${esc(b.chapters[ci].label)}</small></a>`;
     });
     const CH = CAT("characters"), SC = CAT("screen");
     const tile = (href, title, sub, titles, key) => `<a class="tile${TILES[key] ? " pic" : ""}" href="${href}">${tileArt(titles, key)}<i class="shade"></i><span class="lbl"><b>${title}</b><small>${sub}</small></span></a>`;
@@ -486,7 +494,8 @@ const V = {
       `<section class="panel"><label class="btn primary">Import files<input id="picker" type="file" multiple hidden></label>
       <a class="btn" href="#/covers">All covers</a>
       <p class="hint">Pick collection files (.epub), the catalog file (.json) and the home tile pictures (tile-….jpg). They're copied into this app, so they stay on this device and work offline. Importing the same collection again replaces it.</p>
-      <p class="hint">${esc(v)}</p><div id="importStatus"></div><p class="hint" id="storeInfo"></p></section>
+      <p class="hint">${esc(v)}</p><div id="importStatus"></div><p class="hint" id="storeInfo"></p>
+      <button class="btn" data-clearhist>Clear reading history</button><p class="hint">Empties Continue reading and marks every issue unread. Saved collections and bookmarks stay.</p></section>
       <h2 class="h2">All collections (A–Z)</h2><div class="list">${list.map((b) => `<div class="line"><a href="#/book/${b.id}">${esc(b.title)}</a><span class="yr">${gb(b.size)}</span><button class="x" data-remove="${b.id}" aria-label="Remove">✕</button></div>`).join("")}</div>`;
   },
   covers() {
@@ -533,6 +542,18 @@ async function render() {
 }
 let lastView = {};
 view.addEventListener("click", (e) => {
+  if (e.target.closest("[data-clearhist]")) {
+    if (confirm("Clear all reading history? Continue reading empties and every issue goes back to unread.")) { prog = {}; read = {}; ctxs = {}; saveProg(); saveRead(); save("ctxs", ctxs); render(); }
+    return;
+  }
+  const h = e.target.closest("[data-hide]");
+  if (h) {                       // remove from Continue reading; progress is kept, and reading it again brings it back
+    e.preventDefault(); e.stopPropagation();
+    const [kind, k] = h.dataset.hide.split(/:(.*)/);
+    if (kind === "ctx") { const id = ctxs[k] && ctxs[k].id; delete ctxs[k]; save("ctxs", ctxs); if (id && prog[id] && prog[id].via === k) prog[id].hide = true; }
+    else if (prog[k]) prog[k].hide = true;
+    saveProg(); render(); return;
+  }
   const t = e.target.closest("[data-play],[data-resume],[data-rctx],[data-story],[data-char],[data-arc],[data-remove],[data-ck],[data-tog],[data-fav],[data-unmark],[data-qt]"); if (!t) return;
   e.preventDefault();
   const d = t.dataset;

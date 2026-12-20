@@ -208,6 +208,10 @@ span.ck0 { border-color: transparent; cursor: default; }
 
 /* reading inside a checklist or reading path */
 .card.ctx { position: relative; }
+.card .cx { position: absolute; top: 5px; right: 5px; z-index: 2; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,.65); color: #fff; font-size: 13px; line-height: 26px; text-align: center; }
+.empty.setup p { max-width: 460px; margin: 10px auto; line-height: 1.5; color: var(--ink); }
+.empty.setup .ico { font-size: 18px; }
+.empty.setup #importStatus { max-width: 460px; margin: 16px auto 0; text-align: left; }
 .card .ctag { position: absolute; top: 8px; left: 8px; background: var(--red); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 7px; border-radius: 6px; }
 #reader.inctx #rBook { color: #ff8a8e; }
 #sheet .ctxbox { background: #fbeaea; border-radius: 10px; padding: 12px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; }
