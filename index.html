@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Comic Shelf">
+<meta name="theme-color" content="#111111">
+<title>Comic Shelf</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="view"></main>
+<nav id="tabs">
+  <a href="#/home" data-tab="home"><span class="ti">⌂</span>Home</a>
+  <a href="#/timeline" data-tab="timeline"><span class="ti">☰</span>Timeline</a>
+  <a href="#/characters" data-tab="characters"><span class="ti">◉</span>Characters</a>
+  <a href="#/storylines" data-tab="storylines"><span class="ti">⇢</span>Storylines</a>
+  <a href="#/library" data-tab="library"><span class="ti">▤</span>Library</a>
+</nav>
+<div id="reader" hidden>
+  <div id="stage"><img id="page" alt=""></div>
+  <div id="flash"></div>
+  <div id="chrome">
+    <div class="top">
+      <button id="rClose" aria-label="Close">✕</button>
+      <div class="rtitle"><b id="rBook"></b><span id="rIssue"></span></div>
+      <button id="rIssues" aria-label="Issues">☰</button>
+    </div>
+    <div class="bottom">
+      <input id="rSlider" type="range" min="0" value="0" step="1">
+      <span id="rCount"></span>
+    </div>
+  </div>
+  <div id="sheet" hidden></div>
+</div>
+<script src="zip.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
