@@ -94,7 +94,7 @@ function readingOrder(b) {
   if (RO.has(b.id)) return RO.get(b.id);
   const us = b.chapters.map((c, ci) => ci).filter((ci) => !(ci > 0 && b.keys[ci - 1] === b.keys[ci]));
   let best = [], from = "";
-  for (const c of CAT("checklists")) c.paths.forEach((P, p) => {
+  for (const c of CAT("checklists").filter((x) => x.kind !== "run")) c.paths.forEach((P, p) => {
     const its = checklistItems(c, p), W = ckWhere(its), seq = [];
     for (const it of its) { const w = it.key && W(it.key); if (w && w.b === b && !seq.includes(w.ci)) seq.push(w.ci); }
     if (seq.length > best.length) { best = seq; from = ckName(c, p); }
@@ -292,7 +292,9 @@ function pdfEntry(t, dates, note) {
 }
 function ckRow(c) {
   const st = ckStats(allItems(c)), pic = allItems(c).map((i) => where(i.key || "")[0]).find(Boolean);
-  return `<a class="ck" href="#/checklist/${c.id}">${pic ? thumb(pic.b, pic.b.chapters[pic.ci].page) : `<span class="cv ph"></span>`}<div class="tx"><em>${esc(c.years)}</em><b>${esc(c.name)}</b><p>${esc(c.description)}</p>${st.own ? bar(Math.round(100 * st.done / st.own)) : ""}<small>${st.own ? `${st.done} of ${st.own} read` : "Not on this device yet"} · ${c.paths.length > 1 ? c.paths.length + " reading paths" : st.total + " issues"}</small></div><span class="chev">›</span></a>`;
+  const tag = c.kind ? `<span class="kind ${c.kind}">${c.kind === "run" ? "Run" : "Event"}</span>` : "";
+  const hl = (c.arcs || []).length ? `<p class="hl">Includes ${c.arcs.map((a) => esc(a.name)).join(" · ")}</p>` : "";
+  return `<a class="ck" href="#/checklist/${c.id}">${pic ? thumb(pic.b, pic.b.chapters[pic.ci].page) : `<span class="cv ph"></span>`}<div class="tx"><em>${tag}${esc(c.years)}</em><b>${esc(c.name)}</b><p>${esc(c.description)}</p>${hl}${st.own ? bar(Math.round(100 * st.done / st.own)) : ""}<small>${st.own ? `${st.done} of ${st.own} read` : "Not on this device yet"} · ${c.paths.length > 1 ? c.paths.length + " reading paths" : st.total + " issues"}</small></div><span class="chev">›</span></a>`;
 }
 const charName = (c) => c.name.replace(/ \(team\)$/, "").replace(/ and other anthology casts$/, "");
 function charSegs(i) {
@@ -358,6 +360,22 @@ const V = {
       let k = 0;
       h += P.groups.map((g) => { const s = ckStats(g.items), start = k; const body = g.items.map((it) => line(it, k++)).join("");
         return `<details class="sec${s.own ? "" : " off"}"${s.done && s.done < s.own ? " open" : ""}><summary>${esc(g.name)}<span>${s.own ? `${s.own} issues${s.done ? ` · ${s.done} read` : ""}` : `${s.total} issues · not on this device`}</span></summary>${body}${s.own ? `<button class="btn sm" data-ck="${id}|${pi}|${start}|group">Read ${esc(g.name)}</button>` : ""}</details>`; }).join("");
+    } else if (c.kind === "run") {
+      const arcAt = new Map((c.arcs || []).map((a, n) => [a.at, n])), ckById = (x) => CAT("checklists").find((y) => y.id === x);
+      if (c.arcs && c.arcs.length) h += `<nav class="arcs">${c.arcs.map((a, n) => `<a href="javascript:void 0" data-arc="${n}">${esc(a.name)}</a>`).join("")}</nav>`;
+      let body = "", k = 0;
+      while (k < items.length) {
+        if (arcAt.has(k)) body += `<h3 class="arc" id="arc-${arcAt.get(k)}">${esc(c.arcs[arcAt.get(k)].name)}</h3>`;
+        const ev = items[k].event;
+        if (ev && ckById(ev)) {                       // a run of tie-in issues: one line that points at the event
+          const start = k; while (k + 1 < items.length && items[k + 1].event === ev && !arcAt.has(k + 1)) k++;
+          const part = items.slice(start, k + 1), e = ckById(ev), st2 = ckStats(part);
+          body += `<details class="tie"><summary><span class="kind event">Event</span><b>Part of ${esc(e.name)}</b><small>${part.length} ${part.length === 1 ? "issue" : "issues"}${st2.done ? ` · ${st2.done} read` : ""} · tap to show</small></summary>` +
+            part.map((it, n) => line(it, start + n)).join("") + `<a class="btn sm" href="#/checklist/${e.id}">Open ${esc(e.name)} in its full reading order ›</a></details>`;
+        } else body += line(items[k], k);
+        k++;
+      }
+      h += `<div class="list">${body}</div>`;
     } else h += `<div class="list">${items.map(line).join("")}</div>`;
     return h;
   },
@@ -366,7 +384,7 @@ const V = {
     const yr = (c) => parseInt(c.years, 10) || 0;
     let h = head("By Stories", ["Home", "#/home"]) + segs([[`Canon events & crossovers (${all.filter((c) => c.canon !== false).length})`, "#/stories"], [`Multiverse & non-canon (${all.filter((c) => c.canon === false).length})`, "#/stories/multiverse"]], multi ? 1 : 0);
     if (!CL.length) return h + `<div class="empty"><p>${multi ? "Multiverse stories" : "Event checklists"} come from the catalog file.</p></div>`;
-    h += `<p class="route">${multi ? "Alternate universes, possible futures and parodies. They sit outside the main Marvel timeline, so each can be read on its own." : "The big events and the best-known story arcs in reading order, oldest first. Each opens a checklist that plays straight through, even across collections."}</p>`;
+    h += `<p class="route">${multi ? "Alternate universes, possible futures and parodies. They sit outside the main Marvel timeline, so each can be read on its own." : "Every story once, oldest first. <b>Events</b> are crossovers that play straight through across collections. <b>Runs</b> are a series from start to finish, with its famous arcs inside; where a run crosses into an event, it links there instead of repeating it."}</p>`;
     let era = null;
     for (const c of [...CL].sort((a, z) => yr(a) - yr(z) || a.name.localeCompare(z.name))) {
       if (!multi && c.era !== era) { era = c.era; h += `<div class="year">${esc(era)}</div>`; }
@@ -499,7 +517,7 @@ async function render() {
 }
 let lastView = {};
 view.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-play],[data-resume],[data-rctx],[data-story],[data-char],[data-remove],[data-ck],[data-tog],[data-fav],[data-unmark],[data-qt]"); if (!t) return;
+  const t = e.target.closest("[data-play],[data-resume],[data-rctx],[data-story],[data-char],[data-arc],[data-remove],[data-ck],[data-tog],[data-fav],[data-unmark],[data-qt]"); if (!t) return;
   e.preventDefault();
   const d = t.dataset;
   if (d.remove) return removeBook(d.remove);
@@ -507,6 +525,7 @@ view.addEventListener("click", (e) => {
   if (d.fav) { if (fav[d.fav]) delete fav[d.fav]; else fav[d.fav] = Date.now(); save("fav", fav); return render(); }
   if (d.unmark) { const [id, pg] = d.unmark.split("|"); marks = marks.filter((m) => !(m.id === id && m.page === +pg)); save("marks", marks); return render(); }
   if (d.qt) { searchTab = +d.qt; document.querySelectorAll("#qtabs a").forEach((a) => a.classList.toggle("on", a === t)); $("#qres").innerHTML = searchResults($("#q").value); return hydrateThumbs(); }
+  if (d.arc != null) { const el = document.getElementById("arc-" + d.arc); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
   if (d.rctx) return resumeCtx(d.rctx);
   if (d.char) { const r = charSegs(d.char); return r && Reader.open(r.segs, 0, null, r.name, r.src); }
   if (d.story) { const r = storySegs(d.story); return r && Reader.open(r.segs, 0, null, r.name, r.src); }

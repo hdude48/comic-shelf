@@ -215,3 +215,18 @@ span.ck0 { border-color: transparent; cursor: default; }
 #sheet .shh { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #6e6e73; margin: 14px 0 4px; }
 #sheet .list a small { display: block; color: #6e6e73; font-size: 12px; font-weight: 400; }
 .rdnote { margin: -4px 22px 10px; font-size: 13px; color: var(--mute); }
+
+/* By Stories: events and runs */
+.kind { display: inline-block; font-style: normal; font-size: 10px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; padding: 2px 6px; border-radius: 5px; margin-right: 8px; vertical-align: 1px; }
+.kind.event { background: var(--red); color: #fff; }
+.kind.run { background: #2f6fde; color: #fff; }
+.ck .tx p.hl { color: var(--soft); font-size: 13px; margin-top: 2px; }
+.route b { color: var(--soft); }
+.arcs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 22px 10px; }
+.arcs a { background: var(--card); border-radius: 999px; padding: 7px 13px; font-size: 13px; font-weight: 600; }
+h3.arc { color: var(--red); font-size: 17px; margin: 18px 0 6px; padding-top: 6px; scroll-margin-top: 12px; }
+details.tie { background: var(--card); border-radius: 10px; margin: 6px 0; padding: 4px 10px 8px; }
+details.tie summary { list-style: none; cursor: pointer; padding: 8px 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; }
+details.tie summary::-webkit-details-marker { display: none; }
+details.tie summary small { flex-basis: 100%; color: var(--mute); font-size: 12px; }
+details.tie .btn { margin-top: 8px; }
