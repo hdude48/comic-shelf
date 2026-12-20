@@ -558,6 +558,7 @@ const Reader = {
     const myPage = this.page, mySi = this.si;
     const u = await this.url(s.id, this.page);
     if (myPage !== this.page || mySi !== this.si) return;
+    if (this.img.dataset.at !== s.id + "/" + this.page) { Zoom.reset(); this.img.dataset.at = s.id + "/" + this.page; }
     this.img.src = u;
     // keep only the pages around the current one in memory
     const keep = new Set([-1, 0, 1, 2].map((d) => s.id + "/" + (this.page + d)));
@@ -650,18 +651,79 @@ $("#sheet").addEventListener("click", (e) => {
   } else if (t.dataset.seg != null) { Reader.si = +t.dataset.seg; Reader.page = Reader.seg().start; Reader.show();
   } else if (t.dataset.next) openBook(byId(t.dataset.next), 0);
 });
+// page gestures: swipe or tap the edges to turn; pinch, double-tap or ctrl+wheel to zoom; drag to look around while zoomed
+const Zoom = {
+  s: 1, tx: 0, ty: 0,
+  apply(anim) {
+    const img = $("#page"); img.classList.toggle("anim", !!anim);
+    // keep the page from sliding off screen
+    const st = $("#stage"), mx = Math.max(0, (img.offsetWidth * this.s - st.clientWidth) / 2), my = Math.max(0, (img.offsetHeight * this.s - st.clientHeight) / 2);
+    this.tx = Math.min(mx, Math.max(-mx, this.tx)); this.ty = Math.min(my, Math.max(-my, this.ty));
+    img.style.transform = this.s === 1 ? "" : `translate(${this.tx}px, ${this.ty}px) scale(${this.s})`;
+    $("#reader").classList.toggle("zoomed", this.s > 1);
+  },
+  reset() { this.s = 1; this.tx = 0; this.ty = 0; this.apply(); },
+  // zoom to scale s2 keeping the page point under screen point (px, py) where it is
+  at(px, py, s2, anim) {
+    const st = $("#stage").getBoundingClientRect(), cx = st.left + st.width / 2, cy = st.top + st.height / 2;
+    s2 = Math.min(5, Math.max(1, s2));
+    const qx = (px - cx - this.tx) / this.s, qy = (py - cy - this.ty) / this.s;
+    this.s = s2; this.tx = px - cx - s2 * qx; this.ty = py - cy - s2 * qy;
+    if (s2 === 1) { this.tx = 0; this.ty = 0; }
+    this.apply(anim);
+  },
+};
 (() => {
-  const st = $("#stage"); let x0 = null, y0 = 0, t0 = 0;
-  st.addEventListener("pointerdown", (e) => { x0 = e.clientX; y0 = e.clientY; t0 = Date.now(); });
-  st.addEventListener("pointerup", (e) => {
-    if (x0 == null || !$("#sheet").hidden) return;
-    const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
-    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) return dx < 0 ? Reader.next() : Reader.prev();
-    if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - t0 < 500) {
-      const w = window.innerWidth;
-      if (e.clientX < w * 0.3) Reader.prev(); else if (e.clientX > w * 0.7) Reader.next(); else $("#chrome").classList.toggle("on");
+  const st = $("#stage"), P = new Map();
+  let start = null, pinch = null, lastTap = 0, tapTimer = null, moved = false;
+  const mid = () => { const [a, b] = [...P.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }; };
+  st.addEventListener("pointerdown", (e) => {
+    try { st.setPointerCapture(e.pointerId); } catch {}
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (P.size === 1) { start = { x: e.clientX, y: e.clientY, t: Date.now(), tx: Zoom.tx, ty: Zoom.ty }; moved = false; }
+    if (P.size === 2) { const m = mid(); pinch = { ...m, s: Zoom.s, tx: Zoom.tx, ty: Zoom.ty }; moved = true; }
+  });
+  st.addEventListener("pointermove", (e) => {
+    if (!P.has(e.pointerId)) return;
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (P.size === 2 && pinch) {
+      const m = mid(); Zoom.s = pinch.s; Zoom.tx = pinch.tx; Zoom.ty = pinch.ty;
+      Zoom.at(pinch.x, pinch.y, Math.max(0.6, pinch.s * m.d / pinch.d));      // scale around where the fingers started
+      Zoom.tx += m.x - pinch.x; Zoom.ty += m.y - pinch.y; Zoom.apply();          // and follow them as they move
+    } else if (P.size === 1 && start) {
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) moved = true;
+      if (Zoom.s > 1) { Zoom.tx = start.tx + dx; Zoom.ty = start.ty + dy; Zoom.apply(); }
     }
   });
+  const up = (e) => {
+    if (!P.has(e.pointerId)) return;
+    P.delete(e.pointerId);
+    if (pinch) {
+      if (P.size === 1) { const [p] = [...P.values()]; start = { x: p.x, y: p.y, t: 0, tx: Zoom.tx, ty: Zoom.ty }; }
+      if (P.size === 0) { pinch = null; start = null; if (Zoom.s < 1.05) { Zoom.s = 1; Zoom.tx = 0; Zoom.ty = 0; Zoom.apply(true); } }
+      return;
+    }
+    if (!start || !$("#sheet").hidden) { start = null; return; }
+    const dx = e.clientX - start.x, dy = e.clientY - start.y, quick = Date.now() - start.t < 500; start = null;
+    if (Zoom.s === 1 && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) return dx < 0 ? Reader.next() : Reader.prev();
+    if (moved || !quick) return;
+    const now = Date.now(), x = e.clientX, y = e.clientY;
+    if (now - lastTap < 300) {                       // double tap: zoom in on that spot, or back out
+      clearTimeout(tapTimer); lastTap = 0;
+      return Zoom.s > 1 ? Zoom.at(x, y, 1, true) : Zoom.at(x, y, 2.5, true);
+    }
+    lastTap = now;
+    tapTimer = setTimeout(() => {                    // single tap, once it's clear it wasn't a double tap
+      const w = window.innerWidth;
+      if (Zoom.s > 1) return $("#chrome").classList.toggle("on");
+      if (x < w * 0.3) Reader.prev(); else if (x > w * 0.7) Reader.next(); else $("#chrome").classList.toggle("on");
+    }, 260);
+  };
+  st.addEventListener("pointerup", up); st.addEventListener("pointercancel", up);
+  st.addEventListener("wheel", (e) => { if (!e.ctrlKey) return; e.preventDefault(); Zoom.at(e.clientX, e.clientY, Zoom.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
+  document.addEventListener("gesturestart", (e) => e.preventDefault());   // stop iPad Safari zooming the whole app
+  window.addEventListener("resize", () => Zoom.apply());
   document.addEventListener("keydown", (e) => {
     if (Reader.el.hidden) return;
     if (e.key === "ArrowRight" || e.key === " ") Reader.next();
