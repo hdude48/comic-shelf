@@ -266,20 +266,40 @@ function storySegs(i) {
   return bs.length ? { segs: bs.map((b) => ({ id: b.id, start: 0, end: b.pages - 1 })), si: 0, name: `${s.name} reading path`, src: { kind: "story", ref: String(i), key: `story:${i}` } } : null;
 }
 function ctxPct(x) {
-  if (x.kind === "story") { const s = CAT("storylines")[+x.ref]; return s ? storyPct(s) : 0; }
+  if (x.kind === "story" || x.kind === "char") { const s = CAT(x.kind === "story" ? "storylines" : "characters")[+x.ref]; return s ? storyPct(s) : 0; }
   const [id, p] = x.ref.split("|"), c = CAT("checklists").find((y) => y.id === id); if (!c) return 0;
   const st = ckStats(checklistItems(c, +p)); return st.own ? Math.round(100 * st.done / st.own) : 0;
 }
 // pick a checklist or reading path back up exactly where it was left
 function resumeCtx(key) {
   const x = ctxs[key]; if (!x) return;
-  const r = x.kind === "ck" ? ckSegs(...x.ref.split("|")) : storySegs(x.ref), b = byId(x.id);
+  const r = x.kind === "ck" ? ckSegs(...x.ref.split("|")) : x.kind === "char" ? charSegs(x.ref) : storySegs(x.ref), b = byId(x.id);
   if (!r) { delete ctxs[key]; save("ctxs", ctxs); return render(); }
   const si = r.segs.findIndex((g) => g.id === x.id && x.page >= g.start && x.page <= g.end);
   if (si < 0) return b ? openBook(b, x.page) : Reader.open(r.segs, 0, null, r.name, r.src);
   Reader.open(r.segs, si, x.page, r.name, r.src);
 }
 const allItems = (c) => c.paths.flatMap((p, i) => checklistItems(c, i)).filter((x, i, a) => a.findIndex((y) => (y.key || y.label) === (x.key || x.label)) === i);
+// one collection laid out like the printed index: year rule, large cover, title, summary, issue bullets in reading order
+function pdfEntry(t, dates, note) {
+  const b = byTitle(t), m = meta(t), MAX = 8, yr = `<div class="year">${esc(dates || m.years || "")}</div>`;
+  if (!b) return `${yr}<div class="pdf off"><span class="cv ph"></span><div class="tx"><h3>${esc(t)}</h3><p>${esc(m.description || "")}</p><small>Not on this device</small></div></div>`;
+  const u = new Set(units(b)), order = readingOrder(b).order.filter((ci) => u.has(ci)), shown = order.slice(0, MAX);
+  return `${yr}<div class="pdf"><a href="#/book/${b.id}">${thumb(b, 0, "cv")}</a><div class="tx"><a href="#/book/${b.id}"><h3>${esc(t)}</h3></a><p>${esc(m.description || "")}</p>` +
+    (note ? `<p class="note">${esc(note)}</p>` : "") +
+    `<ul>${shown.map((ci) => `<li class="${isRead(b, ci) ? "read" : ""}"><a href="javascript:void 0" data-play="${b.id}" data-page="${b.chapters[ci].page}">${esc(b.chapters[ci].label)}</a></li>`).join("")}</ul>` +
+    (order.length > MAX ? `<a class="more" href="#/book/${b.id}">and ${order.length - MAX} more ${order.length - MAX === 1 ? "issue" : "issues"} ›</a>` : "") + `</div></div>`;
+}
+function ckRow(c) {
+  const st = ckStats(allItems(c)), pic = allItems(c).map((i) => where(i.key || "")[0]).find(Boolean);
+  return `<a class="ck" href="#/checklist/${c.id}">${pic ? thumb(pic.b, pic.b.chapters[pic.ci].page) : `<span class="cv ph"></span>`}<div class="tx"><em>${esc(c.years)}</em><b>${esc(c.name)}</b><p>${esc(c.description)}</p>${st.own ? bar(Math.round(100 * st.done / st.own)) : ""}<small>${st.own ? `${st.done} of ${st.own} read` : "Not on this device yet"} · ${c.paths.length > 1 ? c.paths.length + " reading paths" : st.total + " issues"}</small></div><span class="chev">›</span></a>`;
+}
+const charName = (c) => c.name.replace(/ \(team\)$/, "").replace(/ and other anthology casts$/, "");
+function charSegs(i) {
+  const c = CAT("characters")[+i]; if (!c) return null;
+  const bs = c.books.map((x) => byTitle(x.book)).filter(Boolean);
+  return bs.length ? { segs: bs.flatMap(bookSegs), si: 0, name: `${charName(c)} reading path`, src: { kind: "char", ref: String(i), key: `char:${i}` } } : null;
+}
 function storyPct(s) { let n = 0, r = 0; for (const x of s.books) { const b = byTitle(x.book); if (!b) continue; const u = units(b); n += u.length; r += u.filter((ci) => isRead(b, ci)).length; } return n ? Math.round(100 * r / n) : 0; }
 function ckStats(items) { const own = items.filter((i) => i.key && where(i.key).length); return { own: own.length, done: own.filter((i) => read[i.key]).length, total: items.length }; }
 
@@ -296,54 +316,33 @@ const V = {
       if (r.x) return `<a class="card ctx" href="javascript:void 0" data-rctx="${esc(r.k)}">${thumb(b, b.chapters[ci].page)}<span class="ctag">${r.x.kind === "ck" ? "Checklist" : "Reading path"}</span>${bar(ctxPct(r.x))}<b>${esc(r.x.name.replace(/ (checklist|reading path)/, ""))}</b><small>${esc(b.chapters[ci].label)}</small></a>`;
       return `<a class="card" href="javascript:void 0" data-resume="${b.id}">${thumb(b, b.chapters[ci].page)}${bar(bookPct(b))}<b>${esc(b.title)}</b><small>${esc(b.chapters[ci].label)}</small></a>`;
     });
-    const E = eras(), S = CAT("storylines"), CH = CAT("characters"), SC = CAT("screen");
+    const CH = CAT("characters"), SC = CAT("screen");
     const tile = (href, title, sub, titles, tag) => `<a class="tile" href="${href}">${tileArt(titles)}<i class="shade"></i>${tag ? `<span class="tag">${tag}</span>` : ""}<span class="lbl"><b>${title}</b><small>${sub}</small></span></a>`;
     const favs = books.filter((b) => fav[b.title]).sort((a, b) => fav[b.title] - fav[a.title]).map((b) => card(b));
     return `<header class="top"><h1>${esc((catalog && catalog.title) || "Comic Shelf")}</h1><p class="sub">${books.length} collections on this device</p></header>
       <a class="search" href="#/search">⌕ Search titles, characters or issues</a>` +
       row("Continue reading", cont) +
       `<h2 class="h2">Browse</h2><div class="tiles">` +
-      tile("#/eras", "Timeline &amp; Eras", `${E.length} eras${CAT("checklists").length ? ` · ${CAT("checklists").length} checklists` : ""}`, timelineOrder().map((b) => b.title)) +
-      tile("#/stories", "Storylines &amp; Events", `${S.length} reading paths · ${CAT("events").length} events`, S.flatMap((s) => s.books.map((x) => x.book)).filter((t, i, a) => a.indexOf(t) === i).reverse()) +
-      tile("#/characters", "Characters &amp; Teams", `${CH.length} heroes, villains and teams`, CH.flatMap((c) => c.books.map((x) => x.book)).reverse()) +
-      tile("#/screen", "MCU Film &amp; TV", `${SC.length} movies and shows`, SC.flatMap((s) => s.books.map((x) => x.book)).filter((t, i, a) => a.indexOf(t) === i)) +
+      tile("#/release", "By Release", `All ${Object.keys((catalog && catalog.collections) || {}).filter((t) => t !== "All Covers").length || books.length} collections, oldest first`, timelineOrder().map((b) => b.title)) +
+      tile("#/stories", "By Stories", `${CAT("checklists").filter((c) => c.canon !== false).length} events &amp; story arcs · ${CAT("checklists").filter((c) => c.canon === false).length} multiverse`, CAT("checklists").map((c) => (allItems(c).map((i) => where(i.key || "")[0]).find(Boolean) || {}).b).filter(Boolean).map((b) => b.title).reverse()) +
+      tile("#/characters", "By Character", `${CH.length} heroes, villains and teams`, CH.flatMap((c) => c.books.map((x) => x.book)).reverse()) +
+      tile("#/screen", "By MCU", `${SC.length} movies and shows`, SC.flatMap((s) => s.books.map((x) => x.book)).filter((t, i, a) => a.indexOf(t) === i)) +
       `</div>` + row("Favorites", favs);
   },
-  eras(mode) {
-    const E = eras(), CL = CAT("checklists");
-    let h = head("Timeline & Eras", ["Home", "#/home"]) + segs([["Collections", "#/eras"], ["Chronological checklists", "#/eras/checklists"]], mode === "checklists" ? 1 : 0);
-    if (mode === "checklists") {
-      if (!CL.length) return h + `<div class="empty"><p>No checklists yet. They come from the catalog file.</p></div>`;
-      const order = E.map((e) => e.name);
-      for (const c of [...CL].sort((a, b) => order.indexOf(a.era) - order.indexOf(b.era))) {
-        const st = ckStats(allItems(c));
-        const pic = allItems(c).map((i) => where(i.key || "")[0]).find(Boolean);
-        h += `<a class="ck" href="#/checklist/${c.id}">${pic ? thumb(pic.b, pic.b.chapters[pic.ci].page) : `<span class="cv ph"></span>`}<div class="tx"><em>${esc(c.years)} · ${esc(c.era || "")}</em><b>${esc(c.name)}</b><p>${esc(c.description)}</p>${bar(st.own ? Math.round(100 * st.done / st.own) : 0)}<small>${st.own ? `${st.done} of ${st.own} read` : "Not on this device yet"} · ${c.paths.length > 1 ? c.paths.length + " reading paths" : st.total + " issues"}</small></div><span class="chev">›</span></a>`;
-      }
-      return h;
-    }
-    E.forEach((e, i) => {
-      const own = e.books.map((x) => byTitle(x.book)).filter(Boolean);
-      h += `<a class="era" href="#/era/${i}"><div class="stack">${own.slice(0, 4).map((b) => thumb(b)).join("") || `<span class="cv ph"></span>`}</div><div class="tx"><em>${esc(eraYears(e))}</em><b>${esc(e.name)}</b><p>${esc(e.books.slice(0, 3).map((x) => x.book).join(", "))}${e.books.length > 3 ? "…" : ""}</p></div><div class="n"><b>${own.length}</b>${own.length === e.books.length ? "books" : `of ${e.books.length}`}</div></a>`;
-    });
-    return h;
-  },
-  era(i) {
-    const e = eras()[+i]; if (!e) return empty();
-    return head(e.name, ["Timeline & Eras", "#/eras"], `${esc(eraYears(e))} · ${e.books.length} collections`) + e.books.map((x) => {
-      const b = byTitle(x.book), m = meta(x.book);
-      if (!b) return `<div class="ebook off"><span class="cv ph"></span><div class="tx"><em>${esc(x.dates)}</em><b>${esc(x.book)}</b><p>${esc(m.description || "")}</p><small>Not on this device</small></div></div>`;
-      const n = units(b).length;
-      return `<a class="ebook" href="#/book/${b.id}">${thumb(b)}<div class="tx"><em>${esc(x.dates)}</em><b>${esc(x.book)}</b><p>${esc(m.description || "")}</p><small>${n > 1 ? `${n} issues` : "Read as one continuous book"}${x.note ? " · " + esc(x.note) : ""}</small>${bookPct(b) ? bar(bookPct(b)) : ""}</div></a>`;
-    }).join("");
+  release(f) {
+    const all = catalog && catalog.collections ? Object.keys(catalog.collections).filter((t) => t !== "All Covers") : books.map((b) => b.title);
+    const list = all.sort((a, z) => startYear(a) - startYear(z) || a.localeCompare(z)).filter((t) => f !== "device" || byTitle(t));
+    return head("By Release", ["Home", "#/home"], `Every collection by the year it came out, oldest first. Each one keeps its own issues together.`) +
+      segs([[`Everything (${all.length})`, "#/release"], [`On this iPad (${all.filter((t) => byTitle(t)).length})`, "#/release/device"]], f === "device" ? 1 : 0) +
+      list.map((t) => pdfEntry(t)).join("");
   },
   checklist(id, p) {
     const c = CAT("checklists").find((x) => x.id === id); if (!c) return empty();
     const pi = Math.min(+p || 0, c.paths.length - 1), P = c.paths[pi], items = checklistItems(c, pi), st = ckStats(items);
     const W = ckWhere(items), next = items.findIndex((i) => i.key && where(i.key).length && !read[i.key]);
-    let h = head(c.name, ["Checklists", "#/eras/checklists"], `${esc(c.years)} · ${esc(c.description)}`);
+    let h = head(c.name, ["By Stories", c.canon === false ? "#/stories/multiverse" : "#/stories"], `${esc(c.years)} · ${esc(c.description)}`);
     if (c.paths.length > 1) h += segs(c.paths.map((x, k) => [x.name, `#/checklist/${id}/${k}`]), pi);
-    h += `<div class="ckhead"><p>${esc(P.description || "")}</p>${bar(st.own ? Math.round(100 * st.done / st.own) : 0)}<small>${st.done} of ${st.own} owned issues read${st.total > st.own ? ` · ${st.total - st.own} not in this library` : ""}</small>` +
+    h += `<div class="ckhead"><p>${esc(P.description || "")}</p>${bar(st.own ? Math.round(100 * st.done / st.own) : 0)}<small>${st.done} of ${st.own} owned issues read${st.total > st.own ? ` · ${st.total - st.own} not on this device` : ""}</small>` +
       (next >= 0 ? `<button class="btn primary" data-ck="${id}|${pi}|${next}">${st.done ? "Continue" : "Start"}: ${esc(items[next].label)}</button>` : "") + `</div>`;
     const line = (it, k) => {
       const w = it.key ? W(it.key) : null, done = it.key && read[it.key];
@@ -363,69 +362,44 @@ const V = {
     return h;
   },
   stories(tab) {
-    const S = CAT("storylines"), EV = CAT("events"), CL = CAT("checklists");
-    let h = head("Storylines & Events", ["Home", "#/home"]) + segs([["Reading paths", "#/stories"], ["Event lookup", "#/stories/events"]], tab === "events" ? 1 : 0);
-    if (tab === "events") {
-      return h + `<div class="list">` + EV.map((e) => {
-        const b = byTitle(e.book), ck = CL.find((c) => c.name === e.event || e.event.startsWith(c.name));
-        const target = ck ? `#/checklist/${ck.id}` : b ? `#/book/${b.id}` : null;
-        return target ? `<a class="evt" href="${target}"><b>${esc(e.event)}</b><small>${ck ? "Checklist · " : ""}${esc(e.book)}${e.note ? " (" + esc(e.note) + ")" : ""}</small><span class="chev">›</span></a>`
-          : `<div class="evt off"><b>${esc(e.event)}</b><small>${esc(e.book)} · not on this device</small></div>`;
-      }).join("") + `</div>`;
+    const multi = tab === "multiverse", all = CAT("checklists"), CL = all.filter((c) => (c.canon === false) === multi);
+    const yr = (c) => parseInt(c.years, 10) || 0;
+    let h = head("By Stories", ["Home", "#/home"]) + segs([[`Canon events & crossovers (${all.filter((c) => c.canon !== false).length})`, "#/stories"], [`Multiverse & non-canon (${all.filter((c) => c.canon === false).length})`, "#/stories/multiverse"]], multi ? 1 : 0);
+    if (!CL.length) return h + `<div class="empty"><p>${multi ? "Multiverse stories" : "Event checklists"} come from the catalog file.</p></div>`;
+    h += `<p class="route">${multi ? "Alternate universes, possible futures and parodies. They sit outside the main Marvel timeline, so each can be read on its own." : "The big events and the best-known story arcs in reading order, oldest first. Each opens a checklist that plays straight through, even across collections."}</p>`;
+    let era = null;
+    for (const c of [...CL].sort((a, z) => yr(a) - yr(z) || a.name.localeCompare(z.name))) {
+      if (!multi && c.era !== era) { era = c.era; h += `<div class="year">${esc(era)}</div>`; }
+      h += ckRow(c);
     }
-    if (CL.length) h += `<h2 class="h2">Event checklists</h2><div class="scroller">` + CL.map((c) => { const st = ckStats(allItems(c));
-      return `<a class="pill" href="#/checklist/${c.id}"><b>${esc(c.name)}</b><small>${esc(c.years)} · ${st.own ? `${st.done}/${st.own} read` : "not on this device"}</small></a>`; }).join("") + `</div>`;
-    if (!S.length) return h + `<div class="empty"><p>No storylines yet. They come from the catalog file.</p></div>`;
-    h += `<h2 class="h2">Reading paths</h2>`;
-    return h + S.map((s, i) => {
-      const own = s.books.map((x) => byTitle(x.book)).filter(Boolean), pct = storyPct(s);
-      const yrs = [s.books[0], s.books[s.books.length - 1]].map((x) => parseInt(x.dates, 10)).filter(Boolean);
-      const span = yrs.length ? (yrs[0] === yrs[1] ? `${yrs[0]}` : `${Math.min(...yrs)}–${Math.max(...yrs)}`) : "";
-      return `<a class="spath" href="#/story/${i}"><div class="fan">${(own.length ? own.slice(0, 3) : [null]).map((b) => thumb(b, 0, "cv")).join("")}</div>` +
-        `<div class="tx"><em>${esc(span)}</em><b>${esc(s.name)}</b><p>${esc(s.summary || s.map || "")}</p>` +
-        `<small>${s.books.length} ${s.books.length === 1 ? "collection" : "collections"}${own.length < s.books.length ? ` · ${own.length} on this device` : ""}${pct ? ` · ${pct}% read` : ""}</small>${pct ? bar(pct) : ""}</div><span class="chev">›</span></a>`;
-    }).join("");
-  },
-  story(i) {
-    // laid out like the printed index: a year rule, a large cover, title, summary and the issues in reading order
-    const s = CAT("storylines")[+i]; if (!s) return empty();
-    const own = s.books.filter((x) => byTitle(x.book)), MAX = 8;
-    let h = head(s.name, ["Storylines & Events", "#/stories"], esc(s.summary || "")) +
-      (s.map && s.summary ? `<p class="route">${esc(s.map)}</p>` : "") +
-      (own.length ? `<div class="acts"><button class="btn primary" data-story="${i}">Read in order</button></div>` : "");
-    h += s.books.map((x) => {
-      const b = byTitle(x.book), m = meta(x.book), yr = `<div class="year">${esc(x.dates)}</div>`;
-      if (!b) return `${yr}<div class="pdf off"><span class="cv ph"></span><div class="tx"><h3>${esc(x.book)}</h3><p>${esc(m.description || "")}</p><small>Not on this device</small></div></div>`;
-      const u = units(b), shown = u.slice(0, MAX);
-      return `${yr}<div class="pdf"><a href="#/book/${b.id}">${thumb(b, 0, "cv")}</a><div class="tx"><a href="#/book/${b.id}"><h3>${esc(x.book)}</h3></a><p>${esc(m.description || "")}</p>` +
-        (x.note ? `<p class="note">${esc(x.note)}</p>` : "") +
-        `<ul>${shown.map((ci) => `<li class="${isRead(b, ci) ? "read" : ""}"><a href="javascript:void 0" data-play="${b.id}" data-page="${b.chapters[ci].page}">${esc(b.chapters[ci].label)}</a></li>`).join("")}</ul>` +
-        (u.length > MAX ? `<a class="more" href="#/book/${b.id}">and ${u.length - MAX} more ${u.length - MAX === 1 ? "issue" : "issues"} ›</a>` : "") + `</div></div>`;
-    }).join("");
     return h;
   },
-  characters(tab) {
-    const CH = CAT("characters"), SH = CAT("character_shortcuts");
-    let h = head("Characters & Teams", ["Home", "#/home"]) + segs([["A–Z", "#/characters"], ["Also appearing in…", "#/characters/also"]], tab === "also" ? 1 : 0);
-    if (tab === "also") return h + `<div class="list">${SH.map((s) => `<div class="evt"><b>${esc(s.name)}</b><small>${esc(s.where)}</small></div>`).join("")}</div>`;
+  characters() {
+    const CH = CAT("characters");
+    let h = head("By Character", ["Home", "#/home"]);
     if (!CH.length) {
       const g = {}; for (const b of books) for (const c of (meta(b.title).characters || ["Other"])) (g[c] = g[c] || []).push(b.title);
       return h + Object.keys(g).sort().map((n) => `<h2 class="h2">${esc(n)}</h2><div class="list">${g[n].map((t) => bookRow(t)).join("")}</div>`).join("");
     }
     return h + `<div class="az">` + CH.map((c, i) => {
-      const nm = c.name.replace(/ \(team\)$/, "").replace(/ and other anthology casts$/, ""), sub = c.subtitle || (/team/.test(c.name) ? "Team & ensemble" : "");
+      const sub = c.subtitle || (/team/.test(c.name) ? "Team & ensemble" : "");
       const pick = [...c.books].reverse().map((x) => byTitle(x.book)).find(Boolean);
-      return `<a class="ch" href="#/character/${i}">${pick ? thumb(pick, 0, "av") : `<span class="av ph"></span>`}<div class="tx"><b>${esc(nm)}</b><small>${esc(sub.charAt(0).toUpperCase() + sub.slice(1))}</small></div><span class="n">${c.books.length}</span></a>`;
+      return `<a class="ch" href="#/character/${i}">${pick ? thumb(pick, 0, "av") : `<span class="av ph"></span>`}<div class="tx"><b>${esc(charName(c))}</b><small>${esc(sub.charAt(0).toUpperCase() + sub.slice(1))}</small></div><span class="n">${c.books.length}</span></a>`;
     }).join("") + `</div>`;
   },
   character(i) {
     const c = CAT("characters")[+i]; if (!c) return empty();
-    return head(c.name.replace(/ \(team\)$/, "") + (c.subtitle ? " — " + c.subtitle : ""), ["Characters & Teams", "#/characters"]) +
-      `<div class="list">${c.books.map((x) => bookRow(x.book, x.dates)).join("")}</div>`;
+    const nm = charName(c), own = c.books.filter((x) => byTitle(x.book)), pct = storyPct(c);
+    const words = nm.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3);
+    const also = CAT("character_shortcuts").filter((s) => words.some((w) => s.name.toLowerCase().includes(w)));
+    return head(nm + (c.subtitle ? " — " + c.subtitle : ""), ["By Character", "#/characters"], `${c.books.length} collections in reading order${pct ? ` · ${pct}% read` : ""}`) +
+      (own.length ? `<div class="acts"><button class="btn primary" data-char="${i}">Read in order</button></div>` : "") +
+      c.books.map((x) => pdfEntry(x.book, x.dates, x.note)).join("") +
+      (also.length ? `<h2 class="h2">Also appears in</h2><div class="list">${also.map((s) => `<div class="evt"><b>${esc(s.name)}</b><small>${esc(s.where)}</small></div>`).join("")}</div>` : "");
   },
   screen(tab) {
     const L = tab === "beyond" ? CAT("screen_beyond") : CAT("screen");
-    let h = head("MCU Film & TV", ["Home", "#/home"]) + segs([[`MCU in release order (${CAT("screen").length})`, "#/screen"], [`Beyond the MCU (${CAT("screen_beyond").length})`, "#/screen/beyond"]], tab === "beyond" ? 1 : 0);
+    let h = head("By MCU", ["Home", "#/home"]) + segs([[`MCU in release order (${CAT("screen").length})`, "#/screen"], [`Beyond the MCU (${CAT("screen_beyond").length})`, "#/screen/beyond"]], tab === "beyond" ? 1 : 0);
     if (!L.length) return h + `<div class="empty"><p>No film and TV links yet. They come from the catalog file.</p></div>`;
     return h + L.map((s) => `<section class="mcu"><div class="mh"><em>${esc(s.year)}</em><b>${esc(s.title)}</b></div>${s.books.map((x) => {
       const b = byTitle(x.book);
@@ -461,20 +435,20 @@ const V = {
   },
   favorites() {
     const favs = books.filter((b) => fav[b.title]).sort((a, b) => fav[b.title] - fav[a.title]);
-    let h = head("Favorites");
+    let h = head("Saved", null, "Your favorite collections and bookmarked pages.") + `<h2 class="h2">Favorites</h2>`;
     h += favs.length ? `<div class="grid">${favs.map((b) => card(b)).join("")}</div>` : `<div class="empty small"><p>Tap ♡ on a collection to keep it here.</p></div>`;
     h += `<h2 class="h2">Bookmarks</h2>`;
     const ms = marks.filter((m) => byId(m.id)).sort((a, b) => b.t - a.t);
     h += ms.length ? `<div class="list">${ms.map((m, i) => { const b = byId(m.id);
       return `<div class="iss"><a class="row1" href="javascript:void 0" data-play="${b.id}" data-page="${m.page}">${thumb(b, b.chapters[chapterAt(b, m.page)].page, "mini")}<div class="tx">${esc(m.label)}<small>${esc(b.title)} · page ${m.page + 1}</small></div></a><button class="x" data-unmark="${m.id}|${m.page}" aria-label="Remove">✕</button></div>`; }).join("")}</div>`
       : `<div class="empty small"><p>While reading, tap the bookmark button to save a page here.</p></div>`;
-    return h;
+    return h + `<h2 class="h2">Library</h2><div class="list"><a class="evt" href="#/library"><b>Manage library</b><small>${books.length} collections on this device · import new files</small><span class="chev">›</span></a><a class="evt" href="#/covers"><b>All covers</b><small>Every issue's cover, collection by collection</small><span class="chev">›</span></a></div>`;
   },
   library() {
     const list = [...books].sort((a, b) => a.title.localeCompare(b.title));
     const gb = (n) => n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
     const v = catalog ? (catalog.version === 2 ? `Catalog loaded: ${Object.keys(catalog.collections).length} collections, ${CAT("checklists").length} checklists.` : "An older catalog is loaded: import the new catalog file for eras, checklists and film & TV.") : "No catalog loaded yet.";
-    return head("Library", null, `${books.length} collections · ${gb(books.reduce((n, b) => n + b.size, 0))}`) +
+    return head("Library", ["Saved", "#/favorites"], `${books.length} collections · ${gb(books.reduce((n, b) => n + b.size, 0))}`) +
       `<section class="panel"><label class="btn primary">Import files<input id="picker" type="file" multiple hidden></label>
       <a class="btn" href="#/covers">All covers</a>
       <p class="hint">Pick collection files (.epub) and the catalog file (.json). They're copied into this app, so they stay on this device and work offline. Importing the same collection again replaces it.</p>
@@ -482,7 +456,7 @@ const V = {
       <h2 class="h2">All collections (A–Z)</h2><div class="list">${list.map((b) => `<div class="line"><a href="#/book/${b.id}">${esc(b.title)}</a><span class="yr">${gb(b.size)}</span><button class="x" data-remove="${b.id}" aria-label="Remove">✕</button></div>`).join("")}</div>`;
   },
   covers() {
-    return head("All covers", ["Library", "#/library"]) + timelineOrder().map((b) =>
+    return head("All covers", ["Saved", "#/favorites"]) + timelineOrder().map((b) =>
       `<section class="cgrid"><h2><a href="#/book/${b.id}">${esc(b.title)}</a></h2><div>${units(b).map((ci) => `<a href="javascript:void 0" data-play="${b.id}" data-page="${b.chapters[ci].page}" title="${esc(b.chapters[ci].label)}">${thumb(b, b.chapters[ci].page, "cc")}</a>`).join("")}</div></section>`).join("");
   },
 };
@@ -508,7 +482,7 @@ function searchResults(q) {
 async function render() {
   const [r, a1, a2] = location.hash.replace(/^#\//, "").split("/").map((x) => decodeURIComponent(x || ""));
   const name = V[r] ? r : "home";
-  const tab = { home: "home", eras: "home", era: "home", checklist: "home", stories: "home", story: "home", characters: "home", character: "home", screen: "home", book: "home", covers: "library" }[name] || name;
+  const tab = { home: "home", release: "home", checklist: "home", stories: "home", characters: "home", character: "home", screen: "home", book: "home", covers: "favorites", library: "favorites" }[name] || name;
   document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
   const y = name === lastView.name && a1 === lastView.a1 ? window.scrollY : 0;
   view.innerHTML = V[name](a1, a2);
@@ -525,7 +499,7 @@ async function render() {
 }
 let lastView = {};
 view.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-play],[data-resume],[data-rctx],[data-story],[data-remove],[data-ck],[data-tog],[data-fav],[data-unmark],[data-qt]"); if (!t) return;
+  const t = e.target.closest("[data-play],[data-resume],[data-rctx],[data-story],[data-char],[data-remove],[data-ck],[data-tog],[data-fav],[data-unmark],[data-qt]"); if (!t) return;
   e.preventDefault();
   const d = t.dataset;
   if (d.remove) return removeBook(d.remove);
@@ -534,6 +508,7 @@ view.addEventListener("click", (e) => {
   if (d.unmark) { const [id, pg] = d.unmark.split("|"); marks = marks.filter((m) => !(m.id === id && m.page === +pg)); save("marks", marks); return render(); }
   if (d.qt) { searchTab = +d.qt; document.querySelectorAll("#qtabs a").forEach((a) => a.classList.toggle("on", a === t)); $("#qres").innerHTML = searchResults($("#q").value); return hydrateThumbs(); }
   if (d.rctx) return resumeCtx(d.rctx);
+  if (d.char) { const r = charSegs(d.char); return r && Reader.open(r.segs, 0, null, r.name, r.src); }
   if (d.story) { const r = storySegs(d.story); return r && Reader.open(r.segs, 0, null, r.name, r.src); }
   if (d.ck) { const r = ckSegs(...d.ck.split("|")); return r && Reader.open(r.segs, r.si, null, r.name, r.src); }
   const b = byId(d.play || d.resume); if (!b) return;
