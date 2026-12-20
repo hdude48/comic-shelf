@@ -216,6 +216,7 @@ function ckWhere(items) {
   return (key) => { const ws = where(key || ""); return ws.length ? ws.reduce((a, w) => (n.get(w.b) > n.get(a.b) ? w : a)) : null; };
 }
 const allItems = (c) => c.paths.flatMap((p, i) => checklistItems(c, i)).filter((x, i, a) => a.findIndex((y) => (y.key || y.label) === (x.key || x.label)) === i);
+function storyPct(s) { let n = 0, r = 0; for (const x of s.books) { const b = byTitle(x.book); if (!b) continue; const u = units(b); n += u.length; r += u.filter((ci) => isRead(b, ci)).length; } return n ? Math.round(100 * r / n) : 0; }
 function ckStats(items) { const own = items.filter((i) => i.key && where(i.key).length); return { own: own.length, done: own.filter((i) => read[i.key]).length, total: items.length }; }
 
 // ---------- views ----------
@@ -306,16 +307,31 @@ const V = {
     if (!S.length) return h + `<div class="empty"><p>No storylines yet. They come from the catalog file.</p></div>`;
     h += `<h2 class="h2">Reading paths</h2>`;
     return h + S.map((s, i) => {
-      const own = s.books.map((x) => byTitle(x.book)).filter(Boolean);
-      return `<a class="story" href="#/story/${i}"><div class="tx"><b>${esc(s.name)}</b><p>${esc(s.map || "")}</p><div class="strip">${own.slice(0, 10).map((b) => thumb(b, 0, "mini")).join("")}</div></div><div class="n"><b>${s.books.length}</b>books</div></a>`;
+      const own = s.books.map((x) => byTitle(x.book)).filter(Boolean), pct = storyPct(s);
+      const yrs = [s.books[0], s.books[s.books.length - 1]].map((x) => parseInt(x.dates, 10)).filter(Boolean);
+      const span = yrs.length ? (yrs[0] === yrs[1] ? `${yrs[0]}` : `${Math.min(...yrs)}–${Math.max(...yrs)}`) : "";
+      return `<a class="spath" href="#/story/${i}"><div class="fan">${(own.length ? own.slice(0, 3) : [null]).map((b) => thumb(b, 0, "cv")).join("")}</div>` +
+        `<div class="tx"><em>${esc(span)}</em><b>${esc(s.name)}</b><p>${esc(s.summary || s.map || "")}</p>` +
+        `<small>${s.books.length} ${s.books.length === 1 ? "collection" : "collections"}${own.length < s.books.length ? ` · ${own.length} on this device` : ""}${pct ? ` · ${pct}% read` : ""}</small>${pct ? bar(pct) : ""}</div><span class="chev">›</span></a>`;
     }).join("");
   },
   story(i) {
+    // laid out like the printed index: a year rule, a large cover, title, summary and the issues in reading order
     const s = CAT("storylines")[+i]; if (!s) return empty();
-    const own = s.books.filter((x) => byTitle(x.book));
-    return head(s.name, ["Storylines & Events", "#/stories"], esc(s.map || "")) +
-      (own.length ? `<div class="acts"><button class="btn primary" data-story="${i}">Read in order</button></div>` : "") +
-      `<div class="list">${s.books.map((x) => bookRow(x.book, x.dates + (x.note ? " · " + x.note : ""))).join("")}</div>`;
+    const own = s.books.filter((x) => byTitle(x.book)), MAX = 8;
+    let h = head(s.name, ["Storylines & Events", "#/stories"], esc(s.summary || "")) +
+      (s.map && s.summary ? `<p class="route">${esc(s.map)}</p>` : "") +
+      (own.length ? `<div class="acts"><button class="btn primary" data-story="${i}">Read in order</button></div>` : "");
+    h += s.books.map((x) => {
+      const b = byTitle(x.book), m = meta(x.book), yr = `<div class="year">${esc(x.dates)}</div>`;
+      if (!b) return `${yr}<div class="pdf off"><span class="cv ph"></span><div class="tx"><h3>${esc(x.book)}</h3><p>${esc(m.description || "")}</p><small>Not on this device</small></div></div>`;
+      const u = units(b), shown = u.slice(0, MAX);
+      return `${yr}<div class="pdf"><a href="#/book/${b.id}">${thumb(b, 0, "cv")}</a><div class="tx"><a href="#/book/${b.id}"><h3>${esc(x.book)}</h3></a><p>${esc(m.description || "")}</p>` +
+        (x.note ? `<p class="note">${esc(x.note)}</p>` : "") +
+        `<ul>${shown.map((ci) => `<li class="${isRead(b, ci) ? "read" : ""}"><a href="javascript:void 0" data-play="${b.id}" data-page="${b.chapters[ci].page}">${esc(b.chapters[ci].label)}</a></li>`).join("")}</ul>` +
+        (u.length > MAX ? `<a class="more" href="#/book/${b.id}">and ${u.length - MAX} more ${u.length - MAX === 1 ? "issue" : "issues"} ›</a>` : "") + `</div></div>`;
+    }).join("");
+    return h;
   },
   characters(tab) {
     const CH = CAT("characters"), SH = CAT("character_shortcuts");
@@ -356,26 +372,15 @@ const V = {
       <div class="chips">${chips}</div>${m.description ? `<p>${esc(m.description)}</p>` : ""}
       ${u.length > 1 ? `${bar(Math.round(100 * done / u.length))}<small class="pl">${done} of ${u.length} issues read</small>` : ""}
       <div class="acts">${resume != null ? `<button class="btn primary" data-play="${b.id}" data-page="${p ? p.page : b.chapters[resume].page}">▶ ${p || done ? "Continue" : "Start"}: ${esc(b.chapters[resume].label)}</button>` : ""}<button class="btn" data-play="${b.id}" data-page="0">From the start</button></div></div></div>
-      <h2 class="h2">Issues <small>${u.length}</small></h2>`;
-    // group consecutive chapters by series; extras go together at the end
-    const groups = []; let extras = [];
-    b.chapters.forEach((c, ci) => {
-      if (ci > 0 && b.keys[ci - 1] === b.keys[ci]) return;
-      if (isExtra(b, ci)) return extras.push(ci);
-      const s = c.label.replace(/\s*#.*$/, "").replace(/\s+[-–:]\s.*$/, "").replace(/^Chapter .*/, "Chapters");
-      if (!groups.length || groups[groups.length - 1].name !== s) groups.push({ name: s, cis: [] });
-      groups[groups.length - 1].cis.push(ci);
-    });
-    if (extras.length) groups.push({ name: "Extras & covers", cis: extras, extra: true });
-    const small = groups.length <= 1 || b.chapters.length <= 14;
-    h += groups.map((g) => {
-      const r = g.cis.filter((ci) => isRead(b, ci)).length, open = small || g.cis.includes(resume);
-      return `<details class="sec"${open ? " open" : ""}><summary>${esc(g.name)}<span>${g.cis.length} ${g.extra ? "sections" : g.cis.length === 1 ? "issue" : "issues"}${r && !g.extra ? ` · ${r} read` : ""}</span></summary>` + g.cis.map((ci) => {
-        const c = b.chapters[ci], done = isRead(b, ci), others = (keyHome.get(b.keys[ci]) || []).filter((t) => t !== b.title);
-        const now = p && ci === chapterAt(b, p.page) && !done;
-        return `<div class="iss ${done ? "read" : ""}">${g.extra ? `<span class="ck0"></span>` : `<button class="ck0 ${done ? "on" : ""}" data-tog="${esc(b.keys[ci])}" aria-label="Mark read">${done ? "✓" : ""}</button>`}<a class="row1" href="javascript:void 0" data-play="${b.id}" data-page="${c.page}">${thumb(b, c.page, "mini")}<div class="tx">${esc(c.label)}<small>${now ? `Reading · page ${p.page - c.page + 1}` : ""}${others.length ? `${now ? " · " : ""}Also in ${esc(others[0])}` : ""}</small></div></a></div>`;
-      }).join("") + `</details>`;
-    }).join("");
+      <h2 class="h2">Issues <small>${u.length} · in reading order</small></h2>`;
+    // one list in the book's own reading order; covers and extras stay where they are in the book, without a checkbox
+    const list = b.chapters.map((c, ci) => ci).filter((ci) => !(ci > 0 && b.keys[ci - 1] === b.keys[ci]) && b.chapters[ci].label !== "Start");
+    h += `<div class="list ord">` + list.map((ci) => {
+      const c = b.chapters[ci], ex = isExtra(b, ci), done = !ex && isRead(b, ci), others = ex ? [] : (keyHome.get(b.keys[ci]) || []).filter((t) => t !== b.title);
+      const now = p && ci === chapterAt(b, p.page) && !done;
+      const sub = [now ? `Reading · page ${p.page - c.page + 1}` : "", others.length ? `Also in ${esc(others[0])}` : ""].filter(Boolean).join(" · ");
+      return `<div class="iss ${done ? "read" : ""}${ex ? " extra" : ""}${now ? " now" : ""}">${ex ? `<span class="ck0"></span>` : `<button class="ck0 ${done ? "on" : ""}" data-tog="${esc(b.keys[ci])}" aria-label="Mark read">${done ? "✓" : ""}</button>`}<a class="row1" href="javascript:void 0" data-play="${b.id}" data-page="${c.page}">${thumb(b, c.page, "mini")}<div class="tx">${esc(c.label)}${sub ? `<small>${sub}</small>` : ""}</div></a></div>`;
+    }).join("") + `</div>`;
     return h + `</div>`;
   },
   search(q) {
