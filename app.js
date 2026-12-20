@@ -67,7 +67,7 @@ function buildIndex() {
     for (const [l, k0] of I[t]) { const k = al[k0] || k0; if (!m.has(l)) m.set(l, k); if (!keyHome.has(k)) keyHome.set(k, []); if (!keyHome.get(k).includes(t)) keyHome.get(k).push(t); }
     maps[t] = m;
   }
-  issueIdx = new Map();
+  issueIdx = new Map(); RO.clear();
   for (const b of books) {
     b.keys = b.chapters.map((c) => (maps[b.title] && maps[b.title].get(c.label)) || `${b.title} :: ${c.label}`);
     b.keys.forEach((k, ci) => { if (ci > 0 && b.keys[ci - 1] === k) return; if (!issueIdx.has(k)) issueIdx.set(k, []); issueIdx.get(k).push({ b, ci }); });
@@ -85,7 +85,40 @@ const isRead = (b, ci) => !!read[b.keys[ci]];
 function span(b, ci) { let e = ci; while (e + 1 < b.chapters.length && b.keys[e + 1] === b.keys[ci]) e++; return { id: b.id, start: b.chapters[ci].page, end: chapterEnd(b, e) }; }
 const units = (b) => b.chapters.map((c, ci) => ci).filter((ci) => !isExtra(b, ci) && (ci === 0 || b.keys[ci - 1] !== b.keys[ci]));
 function bookPct(b) { const u = units(b); return u.length ? Math.round(100 * u.filter((ci) => isRead(b, ci)).length / u.length) : 0; }
-function firstUnread(b) { return units(b).find((ci) => !isRead(b, ci)); }
+function firstUnread(b) { const u = new Set(units(b)); return readingOrder(b).order.find((ci) => u.has(ci) && !isRead(b, ci)); }
+// A collection's reading order. Omnibuses often print the main series first and the tie-ins after it;
+// when a checklist covers this book, its order wins. Anything the checklist leaves out stays right after
+// whatever precedes it in print. Returns { order: unit-start chapter indices, from: checklist name or "" }.
+const RO = new Map();
+function readingOrder(b) {
+  if (RO.has(b.id)) return RO.get(b.id);
+  const us = b.chapters.map((c, ci) => ci).filter((ci) => !(ci > 0 && b.keys[ci - 1] === b.keys[ci]));
+  let best = [], from = "";
+  for (const c of CAT("checklists")) c.paths.forEach((P, p) => {
+    const its = checklistItems(c, p), W = ckWhere(its), seq = [];
+    for (const it of its) { const w = it.key && W(it.key); if (w && w.b === b && !seq.includes(w.ci)) seq.push(w.ci); }
+    if (seq.length > best.length) { best = seq; from = ckName(c, p); }
+  });
+  let r = { order: us, from: "" };
+  if (best.length >= 3 && best.some((ci, i) => i && ci < best[i - 1])) {
+    const listed = new Set(best), after = new Map([[-1, []]]); let prev = -1;
+    for (const u of us) { if (listed.has(u)) prev = u; else { if (!after.has(prev)) after.set(prev, []); after.get(prev).push(u); } }
+    r = { order: [...after.get(-1), ...best.flatMap((u) => [u, ...(after.get(u) || [])])], from };
+  }
+  RO.set(b.id, r); return r;
+}
+// the reader's playlist for a collection: its reading order, with runs that are already consecutive in print merged
+function bookSegs(b) {
+  const segs = [];
+  for (const ci of readingOrder(b).order) { const sp = span(b, ci), last = segs[segs.length - 1];
+    if (last && last.end + 1 === sp.start) last.end = sp.end; else segs.push(sp); }
+  return segs.length ? segs : [{ id: b.id, start: 0, end: b.pages - 1 }];
+}
+function openBook(b, page) {
+  const segs = bookSegs(b); page = page ?? 0;
+  const si = Math.max(0, segs.findIndex((g) => page >= g.start && page <= g.end));
+  return Reader.open(segs, si, page);
+}
 const where = (key) => issueIdx.get(key) || [];
 const startYear = (t) => { const m = meta(t); return m.start ?? (parseInt(m.years, 10) || 9999); };
 const timelineOrder = () => {
@@ -243,7 +276,7 @@ function resumeCtx(key) {
   const r = x.kind === "ck" ? ckSegs(...x.ref.split("|")) : storySegs(x.ref), b = byId(x.id);
   if (!r) { delete ctxs[key]; save("ctxs", ctxs); return render(); }
   const si = r.segs.findIndex((g) => g.id === x.id && x.page >= g.start && x.page <= g.end);
-  if (si < 0) return b ? Reader.open([{ id: b.id, start: 0, end: b.pages - 1 }], 0, x.page) : Reader.open(r.segs, 0, null, r.name, r.src);
+  if (si < 0) return b ? openBook(b, x.page) : Reader.open(r.segs, 0, null, r.name, r.src);
   Reader.open(r.segs, si, x.page, r.name, r.src);
 }
 const allItems = (c) => c.paths.flatMap((p, i) => checklistItems(c, i)).filter((x, i, a) => a.findIndex((y) => (y.key || y.label) === (x.key || x.label)) === i);
@@ -412,7 +445,8 @@ const V = {
       <div class="acts">${resume != null ? `<button class="btn primary" data-play="${b.id}" data-page="${p ? p.page : b.chapters[resume].page}">▶ ${p || done ? "Continue" : "Start"}: ${esc(b.chapters[resume].label)}</button>` : ""}<button class="btn" data-play="${b.id}" data-page="0">From the start</button></div></div></div>
       <h2 class="h2">Issues <small>${u.length} · in reading order</small></h2>`;
     // one list in the book's own reading order; covers and extras stay where they are in the book, without a checkbox
-    const list = b.chapters.map((c, ci) => ci).filter((ci) => !(ci > 0 && b.keys[ci - 1] === b.keys[ci]) && b.chapters[ci].label !== "Start");
+    const RD = readingOrder(b), list = RD.order.filter((ci) => b.chapters[ci].label !== "Start");
+    if (RD.from) h += `<p class="rdnote">Shown and read in reading order, following the ${esc(RD.from)}. The printed book has some of these in a different order.</p>`;
     h += `<div class="list ord">` + list.map((ci) => {
       const c = b.chapters[ci], ex = isExtra(b, ci), done = !ex && isRead(b, ci), others = ex ? [] : (keyHome.get(b.keys[ci]) || []).filter((t) => t !== b.title);
       const now = p && ci === chapterAt(b, p.page) && !done;
@@ -503,8 +537,7 @@ view.addEventListener("click", (e) => {
   if (d.story) { const r = storySegs(d.story); return r && Reader.open(r.segs, 0, null, r.name, r.src); }
   if (d.ck) { const r = ckSegs(...d.ck.split("|")); return r && Reader.open(r.segs, r.si, null, r.name, r.src); }
   const b = byId(d.play || d.resume); if (!b) return;
-  const page = d.resume ? prog[b.id].page : +d.page;
-  Reader.open([{ id: b.id, start: 0, end: b.pages - 1 }], 0, page);
+  openBook(b, d.resume ? prog[b.id].page : +d.page);
 });
 
 // ---------- reader ----------
@@ -530,12 +563,13 @@ const Reader = {
     return this.urls.get(k);
   },
   leave(page) {                      // stop following the checklist / path and read on in this book
-    const b = byId(this.seg().id); this.segs = [{ id: b.id, start: 0, end: b.pages - 1 }]; this.si = 0; this.ctx = ""; this.src = null; this.page = page; this.show();
+    const b = byId(this.seg().id); this.segs = bookSegs(b); this.si = Math.max(0, this.segs.findIndex((g) => page >= g.start && page <= g.end)); this.ctx = ""; this.src = null; this.page = page; this.show();
   },
   bookNext() {                       // the next issue in this book, whatever list is being followed
-    const b = byId(this.seg().id), ci = chapterAt(b, this.page);
-    let n = ci + 1; while (n < b.chapters.length && (b.keys[n] === b.keys[ci] || isExtra(b, n))) n++;
-    return n < b.chapters.length ? { page: b.chapters[n].page, label: b.chapters[n].label } : null;
+    const b = byId(this.seg().id), o = readingOrder(b).order; let ci = chapterAt(b, this.page);
+    while (ci > 0 && b.keys[ci - 1] === b.keys[ci]) ci--;
+    const n = o.slice(o.indexOf(ci) + 1).find((x) => !isExtra(b, x));
+    return n != null ? { page: b.chapters[n].page, label: b.chapters[n].label } : null;
   },
   nextTarget() {                     // the next issue: inside this segment, or the start of the next one
     const s = this.seg(), b = byId(s.id), ci = chapterAt(b, this.page);
@@ -639,7 +673,7 @@ $("#sheet").addEventListener("click", (e) => {
     Reader.page = p; Reader.show();
   } else if (t.dataset.leave != null) { Reader.leave(+t.dataset.leave);
   } else if (t.dataset.seg != null) { Reader.si = +t.dataset.seg; Reader.page = Reader.seg().start; Reader.show();
-  } else if (t.dataset.next) { const nb = byId(t.dataset.next); Reader.open([{ id: nb.id, start: 0, end: nb.pages - 1 }], 0, 0); }
+  } else if (t.dataset.next) openBook(byId(t.dataset.next), 0);
 });
 (() => {
   const st = $("#stage"); let x0 = null, y0 = 0, t0 = 0;

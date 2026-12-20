@@ -212,3 +212,4 @@ span.ck0 { border-color: transparent; cursor: default; }
 #sheet .ctxbox .btn { align-self: flex-start; }
 #sheet .shh { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #6e6e73; margin: 14px 0 4px; }
 #sheet .list a small { display: block; color: #6e6e73; font-size: 12px; font-weight: 400; }
+.rdnote { margin: -4px 22px 10px; font-size: 13px; color: var(--mute); }
