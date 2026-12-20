@@ -194,6 +194,10 @@ async function importFiles(fileList) {
       await writeJSON("catalog.json", c); catalog = c; done++;
     } catch (e) { errors.push(`${f.name}: ${e.message}`); }
   }
+  for (const f of files.filter((f) => TILE_RE.test(f.name))) {   // home tile pictures: tile-release.jpg, tile-stories.jpg, ...
+    try { await wcall({ type: "write", path: `tiles/${f.name.match(TILE_RE)[1].toLowerCase()}`, blob: f }); done++; } catch (e) { errors.push(`${f.name}: ${e.message}`); }
+  }
+  await loadTiles();
   for (const f of files.filter((f) => /\.epub$/i.test(f.name))) {
     try { await importEpub(f, status); done++; } catch (e) { errors.push(`${f.name}: ${e.message}`); if (/storage space/.test(e.message)) break; }
   }
@@ -228,7 +232,16 @@ function bookRow(t, extra = "") {
   const pct = bookPct(b);
   return `<a class="brow" href="#/book/${b.id}">${thumb(b)}<div class="tx"><b>${esc(t)}</b><small>${esc(extra || m.years || "")}</small>${pct ? bar(pct) : ""}</div><span class="chev">›</span></a>`;
 }
-function tileArt(titles) {
+// Home tile pictures are imported with the collections (kept on the device, not in the app's code)
+const TILE_RE = /^tile-(release|stories|characters|mcu)\.(jpe?g|png|webp)$/i, TILES = {};
+const TILE_POS = { release: "50% 35%", stories: "50% 20%", characters: "50% 30%", mcu: "50% 30%" };
+async function loadTiles() {
+  for (const k of Object.keys(TILE_POS)) {
+    try { const b = await readFile(`tiles/${k}`); if (b && b.size) { if (TILES[k]) URL.revokeObjectURL(TILES[k]); TILES[k] = URL.createObjectURL(b); } } catch {}
+  }
+}
+function tileArt(titles, key) {
+  if (key && TILES[key]) return `<img class="tilepic" src="${TILES[key]}" style="object-position:${TILE_POS[key]}" alt="">`;
   let bs = [...new Set(titles.map(byTitle).filter(Boolean))];
   if (!bs.length) bs = books.slice();
   const fill = Array.from({ length: 12 }, (_, i) => bs[(i * 5) % bs.length]); // repeat covers so the collage has no gaps
@@ -319,16 +332,16 @@ const V = {
       return `<a class="card" href="javascript:void 0" data-resume="${b.id}">${thumb(b, b.chapters[ci].page)}${bar(bookPct(b))}<b>${esc(b.title)}</b><small>${esc(b.chapters[ci].label)}</small></a>`;
     });
     const CH = CAT("characters"), SC = CAT("screen");
-    const tile = (href, title, sub, titles, tag) => `<a class="tile" href="${href}">${tileArt(titles)}<i class="shade"></i>${tag ? `<span class="tag">${tag}</span>` : ""}<span class="lbl"><b>${title}</b><small>${sub}</small></span></a>`;
+    const tile = (href, title, sub, titles, key) => `<a class="tile${TILES[key] ? " pic" : ""}" href="${href}">${tileArt(titles, key)}<i class="shade"></i><span class="lbl"><b>${title}</b><small>${sub}</small></span></a>`;
     const favs = books.filter((b) => fav[b.title]).sort((a, b) => fav[b.title] - fav[a.title]).map((b) => card(b));
     return `<header class="top"><h1>${esc((catalog && catalog.title) || "Comic Shelf")}</h1><p class="sub">${books.length} collections on this device</p></header>
       <a class="search" href="#/search">⌕ Search titles, characters or issues</a>` +
       row("Continue reading", cont) +
       `<h2 class="h2">Browse</h2><div class="tiles">` +
-      tile("#/release", "By Release", `All ${Object.keys((catalog && catalog.collections) || {}).filter((t) => t !== "All Covers").length || books.length} collections, oldest first`, timelineOrder().map((b) => b.title)) +
-      tile("#/stories", "By Stories", `${CAT("checklists").filter((c) => c.canon !== false).length} events &amp; story arcs · ${CAT("checklists").filter((c) => c.canon === false).length} multiverse`, CAT("checklists").map((c) => (allItems(c).map((i) => where(i.key || "")[0]).find(Boolean) || {}).b).filter(Boolean).map((b) => b.title).reverse()) +
-      tile("#/characters", "By Character", `${CH.length} heroes, villains and teams`, CH.flatMap((c) => c.books.map((x) => x.book)).reverse()) +
-      tile("#/screen", "By MCU", `${SC.length} movies and shows`, SC.flatMap((s) => s.books.map((x) => x.book)).filter((t, i, a) => a.indexOf(t) === i)) +
+      tile("#/release", "By Release", `All ${Object.keys((catalog && catalog.collections) || {}).filter((t) => t !== "All Covers").length || books.length} collections, oldest first`, timelineOrder().map((b) => b.title), "release") +
+      tile("#/stories", "By Stories", `${CAT("checklists").filter((c) => c.canon !== false).length} events &amp; runs · ${CAT("checklists").filter((c) => c.canon === false).length} multiverse`, CAT("checklists").map((c) => (allItems(c).map((i) => where(i.key || "")[0]).find(Boolean) || {}).b).filter(Boolean).map((b) => b.title).reverse(), "stories") +
+      tile("#/characters", "By Character", `${CH.length} heroes, villains and teams`, CH.flatMap((c) => c.books.map((x) => x.book)).reverse(), "characters") +
+      tile("#/screen", "By MCU", `${SC.length} movies and shows`, SC.flatMap((s) => s.books.map((x) => x.book)).filter((t, i, a) => a.indexOf(t) === i), "mcu") +
       `</div>` + row("Favorites", favs);
   },
   release(f) {
@@ -469,7 +482,7 @@ const V = {
     return head("Library", ["Saved", "#/favorites"], `${books.length} collections · ${gb(books.reduce((n, b) => n + b.size, 0))}`) +
       `<section class="panel"><label class="btn primary">Import files<input id="picker" type="file" multiple hidden></label>
       <a class="btn" href="#/covers">All covers</a>
-      <p class="hint">Pick collection files (.epub) and the catalog file (.json). They're copied into this app, so they stay on this device and work offline. Importing the same collection again replaces it.</p>
+      <p class="hint">Pick collection files (.epub), the catalog file (.json) and the home tile pictures (tile-….jpg). They're copied into this app, so they stay on this device and work offline. Importing the same collection again replaces it.</p>
       <p class="hint">${esc(v)}</p><div id="importStatus"></div><p class="hint" id="storeInfo"></p></section>
       <h2 class="h2">All collections (A–Z)</h2><div class="list">${list.map((b) => `<div class="line"><a href="#/book/${b.id}">${esc(b.title)}</a><span class="yr">${gb(b.size)}</span><button class="x" data-remove="${b.id}" aria-label="Remove">✕</button></div>`).join("")}</div>`;
   },
@@ -756,6 +769,7 @@ window.addEventListener("hashchange", render);
 (async () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   catalog = await readJSON("catalog.json");
+  await loadTiles();
   buildIndex();
   render();
 })();
