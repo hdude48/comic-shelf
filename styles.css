@@ -19,7 +19,7 @@ h1, h2, h3, p { margin: 0; }
 .empty .btn { margin-top: 14px; }
 .ph { background: #2a2f3a; display: block; }
 .chev { color: var(--mute); font-size: 22px; flex: none; }
-.off { opacity: .45; }
+.off { opacity: .8; } .off .tx, .off h3 { color: var(--mute); }
 mark { background: none; color: var(--red); font-weight: 700; }
 /* tab bar */
 #tabs { position: fixed; left: 0; right: 0; bottom: 0; display: flex; background: rgba(18,21,28,.97); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 5; backdrop-filter: blur(10px); }

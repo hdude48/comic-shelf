@@ -213,6 +213,8 @@ async function removeBook(id) {
 }
 
 // ---------- small view helpers ----------
+// covers from the catalog, for collections and stories that aren't on this device
+const catThumb = (kind, k, cls = "cv") => { const src = catalog && catalog.thumbs && catalog.thumbs[kind] && catalog.thumbs[kind][k]; return src ? `<img class="${cls}" src="${src}" alt="">` : `<span class="${cls} ph"></span>`; };
 const thumb = (b, page = 0, cls = "cv") => b ? `<img class="${cls}" data-thumb="${b.id}/${page}" alt="">` : `<span class="${cls} ph"></span>`;
 function hydrateThumbs() {
   const io = new IntersectionObserver((es) => es.forEach(async (e) => {
@@ -228,7 +230,7 @@ const card = (b, sub) => `<a class="card" href="#/book/${b.id}">${thumb(b)}${bar
 const row = (title, list) => list.length ? `<section><h2 class="h2">${title}</h2><div class="scroller">${list.join("")}</div></section>` : "";
 function bookRow(t, extra = "") {
   const b = byTitle(t), m = meta(t);
-  if (!b) return `<div class="brow off"><span class="cv ph"></span><div class="tx"><b>${esc(t)}</b><small>${esc(extra || m.years || "")} · not on this device</small></div></div>`;
+  if (!b) return `<div class="brow off">${catThumb("collections", t)}<div class="tx"><b>${esc(t)}</b><small>${esc(extra || m.years || "")} · not on this device</small></div></div>`;
   const pct = bookPct(b);
   return `<a class="brow" href="#/book/${b.id}">${thumb(b)}<div class="tx"><b>${esc(t)}</b><small>${esc(extra || m.years || "")}</small>${pct ? bar(pct) : ""}</div><span class="chev">›</span></a>`;
 }
@@ -296,7 +298,7 @@ const allItems = (c) => c.paths.flatMap((p, i) => checklistItems(c, i)).filter((
 // one collection laid out like the printed index: year rule, large cover, title, summary, issue bullets in reading order
 function pdfEntry(t, dates, note) {
   const b = byTitle(t), m = meta(t), MAX = 8, yr = `<div class="year">${esc(dates || m.years || "")}</div>`;
-  if (!b) return `${yr}<div class="pdf off"><span class="cv ph"></span><div class="tx"><h3>${esc(t)}</h3><p>${esc(m.description || "")}</p><small>Not on this device</small></div></div>`;
+  if (!b) return `${yr}<div class="pdf off">${catThumb("collections", t)}<div class="tx"><h3>${esc(t)}</h3><p>${esc(m.description || "")}</p><small>Not on this device</small></div></div>`;
   const u = new Set(units(b)), order = readingOrder(b).order.filter((ci) => u.has(ci)), shown = order.slice(0, MAX);
   return `${yr}<div class="pdf"><a href="#/book/${b.id}">${thumb(b, 0, "cv")}</a><div class="tx"><a href="#/book/${b.id}"><h3>${esc(t)}</h3></a><p>${esc(m.description || "")}</p>` +
     (note ? `<p class="note">${esc(note)}</p>` : "") +
@@ -307,7 +309,7 @@ function ckRow(c) {
   const st = ckStats(allItems(c)), pic = allItems(c).map((i) => where(i.key || "")[0]).find(Boolean);
   const tag = c.kind ? `<span class="kind ${c.kind}">${c.kind === "run" ? "Run" : "Event"}</span>` : "";
   const hl = (c.arcs || []).length ? `<p class="hl">Includes ${c.arcs.map((a) => esc(a.name)).join(" · ")}</p>` : "";
-  return `<a class="ck" href="#/checklist/${c.id}">${pic ? thumb(pic.b, pic.b.chapters[pic.ci].page) : `<span class="cv ph"></span>`}<div class="tx"><em>${tag}${esc(c.years)}</em><b>${esc(c.name)}</b><p>${esc(c.description)}</p>${hl}${st.own ? bar(Math.round(100 * st.done / st.own)) : ""}<small>${st.own ? `${st.done} of ${st.own} read` : "Not on this device yet"} · ${c.paths.length > 1 ? c.paths.length + " reading paths" : st.total + " issues"}</small></div><span class="chev">›</span></a>`;
+  return `<a class="ck" href="#/checklist/${c.id}">${pic ? thumb(pic.b, pic.b.chapters[pic.ci].page) : catThumb("checklists", c.id)}<div class="tx"><em>${tag}${esc(c.years)}</em><b>${esc(c.name)}</b><p>${esc(c.description)}</p>${hl}${st.own ? bar(Math.round(100 * st.done / st.own)) : ""}<small>${st.own ? `${st.done} of ${st.own} read` : "Not on this device yet"} · ${c.paths.length > 1 ? c.paths.length + " reading paths" : st.total + " issues"}</small></div><span class="chev">›</span></a>`;
 }
 const charName = (c) => c.name.replace(/ \(team\)$/, "").replace(/ and other anthology casts$/, "");
 function charSegs(i) {
@@ -365,7 +367,7 @@ const V = {
       const badge = it.essential ? `<span class="badge">Essential</span>` : it.optional ? `<span class="badge o">Optional</span>` : "";
       if (!w) {
         const home = it.key && keyHome.get(it.key);
-        return `<div class="iss off"><span class="ck0"></span><span class="mini ph"></span><div class="tx">${esc(it.label)}${badge}<small>${home ? `In ${esc(home[0])} · not on this device` : "Not in this library"}</small></div></div>`;
+        return `<div class="iss off"><span class="ck0"></span>${home ? catThumb("collections", home[0], "mini") : `<span class="mini ph"></span>`}<div class="tx">${esc(it.label)}${badge}<small>${home ? `In ${esc(home[0])} · not on this device` : "Not in this library"}</small></div></div>`;
       }
       const other = where(it.key).find((x) => x.b !== w.b), also = other ? ` · also in ${esc(other.b.title)}` : "";
       return `<div class="iss ${done ? "read" : ""}"><button class="ck0 ${done ? "on" : ""}" data-tog="${esc(it.key)}" aria-label="Mark read">${done ? "✓" : ""}</button><a class="row1" href="javascript:void 0" data-ck="${id}|${pi}|${k}">${thumb(w.b, w.b.chapters[w.ci].page, "mini")}<div class="tx">${esc(it.label)}${badge}<small>${esc(w.b.title)}${also}</small></div></a></div>`;
@@ -416,7 +418,7 @@ const V = {
     return h + `<div class="az">` + CH.map((c, i) => {
       const sub = c.subtitle || (/team/.test(c.name) ? "Team & ensemble" : "");
       const pick = [...c.books].reverse().map((x) => byTitle(x.book)).find(Boolean);
-      return `<a class="ch" href="#/character/${i}">${pick ? thumb(pick, 0, "av") : `<span class="av ph"></span>`}<div class="tx"><b>${esc(charName(c))}</b><small>${esc(sub.charAt(0).toUpperCase() + sub.slice(1))}</small></div><span class="n">${c.books.length}</span></a>`;
+      return `<a class="ch" href="#/character/${i}">${pick ? thumb(pick, 0, "av") : catThumb("collections", c.books[c.books.length - 1].book, "av")}<div class="tx"><b>${esc(charName(c))}</b><small>${esc(sub.charAt(0).toUpperCase() + sub.slice(1))}</small></div><span class="n">${c.books.length}</span></a>`;
     }).join("") + `</div>`;
   },
   character(i) {
@@ -436,7 +438,7 @@ const V = {
     return h + L.map((s) => `<section class="mcu"><div class="mh"><em>${esc(s.year)}</em><b>${esc(s.title)}</b></div>${s.books.map((x) => {
       const b = byTitle(x.book);
       return b ? `<a class="mb" href="#/book/${b.id}">${thumb(b, 0, "mini")}<div class="tx">${esc(x.book)}<small>${esc(x.note || x.dates)}</small></div></a>`
-        : `<div class="mb off"><span class="mini ph"></span><div class="tx">${esc(x.book)}<small>${esc(x.note || x.dates)} · not on this device</small></div></div>`;
+        : `<div class="mb off">${catThumb("collections", x.book, "mini")}<div class="tx">${esc(x.book)}<small>${esc(x.note || x.dates)} · not on this device</small></div></div>`;
     }).join("")}</section>`).join("");
   },
   book(id) {
