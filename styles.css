@@ -194,10 +194,21 @@ span.ck0 { border-color: transparent; cursor: default; }
 #rMark { opacity: .45; } #rMark.on { opacity: 1; }
 #sheet { position: absolute; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 2; }
 #sheet[hidden] { display: none; }
-#sheet .list, #sheet .endcard { background: var(#fff); border-radius: 14px; width: min(520px, 92vw); max-height: 80vh; overflow-y: auto; padding: 16px; }
-#sheet .list .sh { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; position: sticky; top: -16px; background: var(#fff); padding: 6px 0; }
+#sheet .list, #sheet .endcard { background: #fff; border-radius: 14px; width: min(520px, 92vw); max-height: 80vh; overflow-y: auto; padding: 16px; }
+#sheet .list .sh { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; position: sticky; top: -16px; background: #fff; padding: 6px 0; }
 #sheet .list a { display: block; padding: 10px 8px; border-bottom: 1px solid #e4e4e6; }
 #sheet .list a.cur { background: #fbeaea; font-weight: 700; }
 #sheet .endcard { text-align: center; display: flex; flex-direction: column; gap: 12px; padding: 26px; }
 #sheet .list, #sheet .endcard { color: #1d1d1f; }
 #sheet .list a.read::after { content: " ✓"; color: var(--red); }
+
+/* reading inside a checklist or reading path */
+.card.ctx { position: relative; }
+.card .ctag { position: absolute; top: 8px; left: 8px; background: var(--red); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 7px; border-radius: 6px; }
+#reader.inctx #rBook { color: #ff8a8e; }
+#sheet .ctxbox { background: #fbeaea; border-radius: 10px; padding: 12px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; }
+#sheet .ctxbox small { color: #6e6e73; }
+#sheet .ctxbox p { margin: 2px 0 4px; font-size: 14px; }
+#sheet .ctxbox .btn { align-self: flex-start; }
+#sheet .shh { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #6e6e73; margin: 14px 0 4px; }
+#sheet .list a small { display: block; color: #6e6e73; font-size: 12px; font-weight: 400; }

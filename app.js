@@ -32,6 +32,7 @@ let prog = LS("prog", {});          // book id -> { page, max, t }: where to res
 let read = LS("read", null);        // issue key -> time it was finished
 let fav = LS("fav", {});            // collection title -> time favorited
 let marks = LS("marks", []);        // bookmarks: { id, page, label, t }
+let ctxs = LS("ctxs", {});          // checklist / reading path in progress -> { kind, ref, name, id, page, t }
 let catalog = null;
 const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const saveBooks = () => save("books", books), saveProg = () => save("prog", prog), saveRead = () => save("read", read);
@@ -215,6 +216,36 @@ function ckWhere(items) {
   const n = new Map(); for (const i of items) for (const w of where(i.key || "")) n.set(w.b, (n.get(w.b) || 0) + 1);
   return (key) => { const ws = where(key || ""); return ws.length ? ws.reduce((a, w) => (n.get(w.b) > n.get(a.b) ? w : a)) : null; };
 }
+const ckName = (c, p) => `${c.name} checklist${c.paths.length > 1 ? " · " + c.paths[p].name.replace(/\s*checklist$/i, "") : ""}`;
+// the reader's playlist for a checklist path: one segment per owned issue; `grp` limits it to one group of the path
+function ckSegs(id, p, from = 0, grp) {
+  const c = CAT("checklists").find((x) => x.id === id); if (!c) return null;
+  p = Math.min(+p || 0, c.paths.length - 1); from = +from || 0;
+  const P = c.paths[p]; let items = checklistItems(c, p);
+  if (grp && P.groups) { let n = 0; for (const g of P.groups) { if (from < n + g.items.length) { items = g.items; from -= n; break; } n += g.items.length; } }
+  const list = []; let si = 0; const W = ckWhere(checklistItems(c, p));
+  items.forEach((it, i) => { const w = it.key && W(it.key); if (!w) return; if (i === from) si = list.length; else if (i < from) si = list.length + 1; list.push(span(w.b, w.ci)); });
+  return list.length ? { segs: list, si: Math.min(si, list.length - 1), name: ckName(c, p), src: { kind: "ck", ref: `${id}|${p}`, key: `ck:${id}|${p}` } } : null;
+}
+function storySegs(i) {
+  const s = CAT("storylines")[+i]; if (!s) return null;
+  const bs = s.books.map((x) => byTitle(x.book)).filter(Boolean);
+  return bs.length ? { segs: bs.map((b) => ({ id: b.id, start: 0, end: b.pages - 1 })), si: 0, name: `${s.name} reading path`, src: { kind: "story", ref: String(i), key: `story:${i}` } } : null;
+}
+function ctxPct(x) {
+  if (x.kind === "story") { const s = CAT("storylines")[+x.ref]; return s ? storyPct(s) : 0; }
+  const [id, p] = x.ref.split("|"), c = CAT("checklists").find((y) => y.id === id); if (!c) return 0;
+  const st = ckStats(checklistItems(c, +p)); return st.own ? Math.round(100 * st.done / st.own) : 0;
+}
+// pick a checklist or reading path back up exactly where it was left
+function resumeCtx(key) {
+  const x = ctxs[key]; if (!x) return;
+  const r = x.kind === "ck" ? ckSegs(...x.ref.split("|")) : storySegs(x.ref), b = byId(x.id);
+  if (!r) { delete ctxs[key]; save("ctxs", ctxs); return render(); }
+  const si = r.segs.findIndex((g) => g.id === x.id && x.page >= g.start && x.page <= g.end);
+  if (si < 0) return b ? Reader.open([{ id: b.id, start: 0, end: b.pages - 1 }], 0, x.page) : Reader.open(r.segs, 0, null, r.name, r.src);
+  Reader.open(r.segs, si, x.page, r.name, r.src);
+}
 const allItems = (c) => c.paths.flatMap((p, i) => checklistItems(c, i)).filter((x, i, a) => a.findIndex((y) => (y.key || y.label) === (x.key || x.label)) === i);
 function storyPct(s) { let n = 0, r = 0; for (const x of s.books) { const b = byTitle(x.book); if (!b) continue; const u = units(b); n += u.length; r += u.filter((ci) => isRead(b, ci)).length; } return n ? Math.round(100 * r / n) : 0; }
 function ckStats(items) { const own = items.filter((i) => i.key && where(i.key).length); return { own: own.length, done: own.filter((i) => read[i.key]).length, total: items.length }; }
@@ -223,8 +254,15 @@ function ckStats(items) { const own = items.filter((i) => i.key && where(i.key).
 const V = {
   home() {
     if (!books.length) return empty();
-    const recent = books.filter((b) => prog[b.id]).sort((a, b) => prog[b.id].t - prog[a.id].t).slice(0, 12);
-    const cont = recent.map((b) => { const ci = chapterAt(b, prog[b.id].page); return `<a class="card" href="javascript:void 0" data-resume="${b.id}">${thumb(b, b.chapters[ci].page)}${bar(bookPct(b))}<b>${esc(b.title)}</b><small>${esc(b.chapters[ci].label)}</small></a>`; });
+    const recent = [
+      ...books.filter((b) => prog[b.id] && !(prog[b.id].via && ctxs[prog[b.id].via])).map((b) => ({ t: prog[b.id].t, b })),
+      ...Object.entries(ctxs).filter(([, x]) => byId(x.id)).map(([k, x]) => ({ t: x.t, k, x, b: byId(x.id) })),
+    ].sort((a, z) => z.t - a.t).slice(0, 12);
+    const cont = recent.map((r) => {
+      const b = r.b, pg = r.x ? r.x.page : prog[b.id].page, ci = chapterAt(b, pg);
+      if (r.x) return `<a class="card ctx" href="javascript:void 0" data-rctx="${esc(r.k)}">${thumb(b, b.chapters[ci].page)}<span class="ctag">${r.x.kind === "ck" ? "Checklist" : "Reading path"}</span>${bar(ctxPct(r.x))}<b>${esc(r.x.name.replace(/ (checklist|reading path)/, ""))}</b><small>${esc(b.chapters[ci].label)}</small></a>`;
+      return `<a class="card" href="javascript:void 0" data-resume="${b.id}">${thumb(b, b.chapters[ci].page)}${bar(bookPct(b))}<b>${esc(b.title)}</b><small>${esc(b.chapters[ci].label)}</small></a>`;
+    });
     const E = eras(), S = CAT("storylines"), CH = CAT("characters"), SC = CAT("screen");
     const tile = (href, title, sub, titles, tag) => `<a class="tile" href="${href}">${tileArt(titles)}<i class="shade"></i>${tag ? `<span class="tag">${tag}</span>` : ""}<span class="lbl"><b>${title}</b><small>${sub}</small></span></a>`;
     const favs = books.filter((b) => fav[b.title]).sort((a, b) => fav[b.title] - fav[a.title]).map((b) => card(b));
@@ -453,7 +491,7 @@ async function render() {
 }
 let lastView = {};
 view.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-play],[data-resume],[data-story],[data-remove],[data-ck],[data-tog],[data-fav],[data-unmark],[data-qt]"); if (!t) return;
+  const t = e.target.closest("[data-play],[data-resume],[data-rctx],[data-story],[data-remove],[data-ck],[data-tog],[data-fav],[data-unmark],[data-qt]"); if (!t) return;
   e.preventDefault();
   const d = t.dataset;
   if (d.remove) return removeBook(d.remove);
@@ -461,19 +499,9 @@ view.addEventListener("click", (e) => {
   if (d.fav) { if (fav[d.fav]) delete fav[d.fav]; else fav[d.fav] = Date.now(); save("fav", fav); return render(); }
   if (d.unmark) { const [id, pg] = d.unmark.split("|"); marks = marks.filter((m) => !(m.id === id && m.page === +pg)); save("marks", marks); return render(); }
   if (d.qt) { searchTab = +d.qt; document.querySelectorAll("#qtabs a").forEach((a) => a.classList.toggle("on", a === t)); $("#qres").innerHTML = searchResults($("#q").value); return hydrateThumbs(); }
-  if (d.story) {
-    const s = CAT("storylines")[+d.story], bs = s.books.map((x) => byTitle(x.book)).filter(Boolean);
-    return Reader.open(bs.map((b) => ({ id: b.id, start: 0, end: b.pages - 1 })), 0, null, s.name);
-  }
-  if (d.ck) {
-    const [id, p, k, grp] = d.ck.split("|"), c = CAT("checklists").find((x) => x.id === id), P = c.paths[+p];
-    let items = checklistItems(c, +p), from = +k;
-    if (grp && P.groups) { let n = 0; for (const g of P.groups) { if (from < n + g.items.length) { items = g.items; from -= n; break; } n += g.items.length; } }
-    const list = []; let si = 0, W = ckWhere(checklistItems(c, +p));
-    items.forEach((it, i) => { const w = it.key && W(it.key); if (!w) return; if (i === from) si = list.length; else if (i < from) si = list.length + 1; list.push(span(w.b, w.ci)); });
-    if (!list.length) return;
-    return Reader.open(list, Math.min(si, list.length - 1), null, c.name);
-  }
+  if (d.rctx) return resumeCtx(d.rctx);
+  if (d.story) { const r = storySegs(d.story); return r && Reader.open(r.segs, 0, null, r.name, r.src); }
+  if (d.ck) { const r = ckSegs(...d.ck.split("|")); return r && Reader.open(r.segs, r.si, null, r.name, r.src); }
   const b = byId(d.play || d.resume); if (!b) return;
   const page = d.resume ? prog[b.id].page : +d.page;
   Reader.open([{ id: b.id, start: 0, end: b.pages - 1 }], 0, page);
@@ -481,10 +509,10 @@ view.addEventListener("click", (e) => {
 
 // ---------- reader ----------
 const Reader = {
-  segs: [], si: 0, page: 0, urls: new Map(), ctx: "",
+  segs: [], si: 0, page: 0, urls: new Map(), ctx: "", src: null,
   el: $("#reader"), img: $("#page"),
-  async open(segs, si, page, ctx) {
-    this.segs = segs; this.si = si; this.ctx = ctx || "";
+  async open(segs, si, page, ctx, src) {
+    this.segs = segs; this.si = si; this.ctx = ctx || ""; this.src = (ctx && src) || null;
     this.page = page ?? segs[si].start;
     this.el.hidden = false; document.body.classList.add("reading");
     $("#chrome").classList.remove("on"); $("#sheet").hidden = true;
@@ -500,6 +528,14 @@ const Reader = {
     const k = id + "/" + p;
     if (!this.urls.has(k)) this.urls.set(k, pageBlob(id, p).then((bl) => URL.createObjectURL(bl)));
     return this.urls.get(k);
+  },
+  leave(page) {                      // stop following the checklist / path and read on in this book
+    const b = byId(this.seg().id); this.segs = [{ id: b.id, start: 0, end: b.pages - 1 }]; this.si = 0; this.ctx = ""; this.src = null; this.page = page; this.show();
+  },
+  bookNext() {                       // the next issue in this book, whatever list is being followed
+    const b = byId(this.seg().id), ci = chapterAt(b, this.page);
+    let n = ci + 1; while (n < b.chapters.length && (b.keys[n] === b.keys[ci] || isExtra(b, n))) n++;
+    return n < b.chapters.length ? { page: b.chapters[n].page, label: b.chapters[n].label } : null;
   },
   nextTarget() {                     // the next issue: inside this segment, or the start of the next one
     const s = this.seg(), b = byId(s.id), ci = chapterAt(b, this.page);
@@ -520,7 +556,8 @@ const Reader = {
     if (this.page < s.end) this.url(s.id, this.page + 1);
     if (this.page > s.start) this.url(s.id, this.page - 1);
     const ci = chapterAt(b, this.page);
-    $("#rBook").textContent = this.ctx ? `${this.ctx} · ${b.title}` : b.title;
+    $("#rBook").textContent = this.ctx ? `${this.ctx} · in ${b.title}` : b.title;
+    $("#reader").classList.toggle("inctx", !!this.ctx);
     $("#rIssue").textContent = b.chapters[ci].label;
     const sl = $("#rSlider"); sl.min = s.start; sl.max = s.end; sl.value = this.page;
     $("#rCount").textContent = `Page ${this.page - s.start + 1} of ${s.end - s.start + 1}`;
@@ -528,7 +565,8 @@ const Reader = {
     nb.hidden = !nt; if (nt) nb.textContent = `Next: ${nt.label} ›`;
     $("#rMark").classList.toggle("on", marks.some((m) => m.id === b.id && m.page === this.page));
     const p = prog[b.id] || { max: -1 };
-    prog[b.id] = { page: this.page, max: Math.max(p.max, this.page), t: Date.now() }; saveProg();
+    prog[b.id] = { page: this.page, max: Math.max(p.max, this.page), t: Date.now(), ...(this.src ? { via: this.src.key } : {}) }; saveProg();
+    if (this.src) { ctxs[this.src.key] = { kind: this.src.kind, ref: this.src.ref, name: this.ctx, id: b.id, page: this.page, t: Date.now() }; save("ctxs", ctxs); }
     if (this.page === chapterEnd(b, ci) && !read[b.keys[ci]] && !isExtra(b, ci)) { read[b.keys[ci]] = Date.now(); saveRead(); }
   },
   flash(msg) { const f = $("#flash"); f.textContent = msg; f.classList.add("on"); clearTimeout(this.ft); this.ft = setTimeout(() => f.classList.remove("on"), 1600); },
@@ -558,17 +596,31 @@ const Reader = {
     save("marks", marks); $("#rMark").classList.toggle("on", i < 0);
   },
   end() {
-    const s = this.seg(), b = byId(s.id), order = timelineOrder(), nb = this.segs.length === 1 ? order[order.indexOf(b) + 1] : null;
+    const s = this.seg(), b = byId(s.id), order = timelineOrder(), nb = !this.ctx ? order[order.indexOf(b) + 1] : null, bn = this.ctx ? this.bookNext() : null;
+    if (this.src) { delete ctxs[this.src.key]; save("ctxs", ctxs); }   // finished: drop it from Continue reading
     const sh = $("#sheet");
-    sh.innerHTML = `<div class="endcard"><h2>You've reached the end${this.ctx ? " of " + esc(this.ctx) : " of " + esc(b.title)}</h2>` +
+    sh.innerHTML = `<div class="endcard"><h2>You've reached the end${this.ctx ? " of the " + esc(this.ctx) : " of " + esc(b.title)}</h2>` +
       (nb ? `<p>Next in the timeline:</p><button class="btn primary" data-next="${nb.id}">${esc(nb.title)}</button>` : "") +
+      (bn ? `<p>Or read on in ${esc(b.title)}:</p><button class="btn primary" data-leave="${bn.page}">${esc(bn.label)}</button>` : "") +
       `<button class="btn" data-close>Close</button></div>`;
     sh.hidden = false;
   },
   issues() {
     const b = byId(this.seg().id), cur = chapterAt(b, this.page), sh = $("#sheet");
-    sh.innerHTML = `<div class="list"><div class="sh"><h2>${esc(b.title)}</h2><button class="btn" data-close>Done</button></div>` +
-      b.chapters.map((c, i) => `<a href="javascript:void 0" data-jump="${c.page}" class="${i === cur ? "cur" : ""} ${isRead(b, i) ? "read" : ""}">${esc(c.label)}</a>`).join("") + `</div>`;
+    let top = "";
+    if (this.ctx) {
+      // following a checklist or reading path: say so, list it, and offer the book's own next issue when it differs
+      const nt = this.nextTarget(), bn = this.bookNext(), differs = bn && (!nt || nt.si !== this.si || nt.page !== bn.page);
+      top = `<div class="ctxbox"><small>Next issue follows the</small><b>${esc(this.ctx)}</b>` +
+        `<p>Next here: ${nt ? esc(nt.label) : "this is the last one"}</p>` +
+        (differs ? `<button class="btn" data-leave="${bn.page}">Read on in this book instead: ${esc(bn.label)} ›</button>` : "") + `</div>` +
+        `<h3 class="shh">${esc(this.ctx.replace(/ (checklist|reading path)/, ""))}</h3>` +
+        this.segs.map((g, k) => { const gb = byId(g.id), gc = chapterAt(gb, g.start), whole = g.start === 0 && g.end === gb.pages - 1;
+          return `<a href="javascript:void 0" data-seg="${k}" class="${k === this.si ? "cur" : ""} ${!whole && isRead(gb, gc) ? "read" : ""}">${esc(whole ? gb.title : gb.chapters[gc].label)}${whole ? "" : `<small>${esc(gb.title)}</small>`}</a>`; }).join("") +
+        `<h3 class="shh">All of ${esc(b.title)}</h3>`;
+    }
+    sh.innerHTML = `<div class="list"><div class="sh"><h2>${this.ctx ? "Issues" : esc(b.title)}</h2><button class="btn" data-close>Done</button></div>` + top +
+      b.chapters.map((c, i) => `<a href="javascript:void 0" data-jump="${c.page}" class="${!this.ctx && i === cur ? "cur" : ""} ${isRead(b, i) ? "read" : ""}">${esc(c.label)}</a>`).join("") + `</div>`;
     sh.hidden = false;
     const curEl = sh.querySelector(".cur"); if (curEl) curEl.scrollIntoView({ block: "center" });
   },
@@ -579,12 +631,14 @@ $("#rMark").onclick = () => Reader.toggleMark();
 $("#rNext").onclick = () => Reader.jumpNext();
 $("#rSlider").oninput = (e) => { Reader.page = +e.target.value; Reader.show(); };
 $("#sheet").addEventListener("click", (e) => {
-  const t = e.target.closest("[data-jump],[data-next],[data-close]"); if (!t) return;
+  const t = e.target.closest("[data-jump],[data-next],[data-close],[data-leave],[data-seg]"); if (!t) return;
   $("#sheet").hidden = true;
   if (t.dataset.jump != null) {
     const b = byId(Reader.seg().id), p = +t.dataset.jump, s = Reader.seg();
-    if (p < s.start || p > s.end) { Reader.segs = [{ id: b.id, start: 0, end: b.pages - 1 }]; Reader.si = 0; Reader.ctx = ""; }
+    if (p < s.start || p > s.end) return Reader.leave(p);
     Reader.page = p; Reader.show();
+  } else if (t.dataset.leave != null) { Reader.leave(+t.dataset.leave);
+  } else if (t.dataset.seg != null) { Reader.si = +t.dataset.seg; Reader.page = Reader.seg().start; Reader.show();
   } else if (t.dataset.next) { const nb = byId(t.dataset.next); Reader.open([{ id: nb.id, start: 0, end: nb.pages - 1 }], 0, 0); }
 });
 (() => {
