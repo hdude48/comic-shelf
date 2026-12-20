@@ -348,6 +348,7 @@ const V = {
     const all = catalog && catalog.collections ? Object.keys(catalog.collections).filter((t) => t !== "All Covers") : books.map((b) => b.title);
     const list = all.sort((a, z) => startYear(a) - startYear(z) || a.localeCompare(z)).filter((t) => f !== "device" || byTitle(t));
     return head("By Release", ["Home", "#/home"], `Every collection by the year it came out, oldest first. Each one keeps its own issues together.`) +
+      (byTitle("All Covers") ? `<div class="acts"><button class="btn" data-play="${byTitle("All Covers").id}" data-page="0">▦ See every cover</button></div>` : "") +
       segs([[`Everything (${all.length})`, "#/release"], [`On this iPad (${all.filter((t) => byTitle(t)).length})`, "#/release/device"]], f === "device" ? 1 : 0) +
       list.map((t) => pdfEntry(t)).join("");
   },
@@ -473,7 +474,7 @@ const V = {
     h += ms.length ? `<div class="list">${ms.map((m, i) => { const b = byId(m.id);
       return `<div class="iss"><a class="row1" href="javascript:void 0" data-play="${b.id}" data-page="${m.page}">${thumb(b, b.chapters[chapterAt(b, m.page)].page, "mini")}<div class="tx">${esc(m.label)}<small>${esc(b.title)} · page ${m.page + 1}</small></div></a><button class="x" data-unmark="${m.id}|${m.page}" aria-label="Remove">✕</button></div>`; }).join("")}</div>`
       : `<div class="empty small"><p>While reading, tap the bookmark button to save a page here.</p></div>`;
-    return h + `<h2 class="h2">Library</h2><div class="list"><a class="evt" href="#/library"><b>Manage library</b><small>${books.length} collections on this device · import new files</small><span class="chev">›</span></a><a class="evt" href="#/covers"><b>All covers</b><small>Every issue's cover, collection by collection</small><span class="chev">›</span></a></div>`;
+    return h + `<h2 class="h2">Library</h2><div class="list"><a class="evt" href="#/library"><b>Manage library</b><small>${books.length} collections on this device · import new files</small><span class="chev">›</span></a>${byTitle("All Covers") ? `<a class="evt" href="javascript:void 0" data-play="${byTitle("All Covers").id}" data-page="0"><b>All covers: every issue we have</b><small>The full cover collection in one book, ${byTitle("All Covers").pages} pages · pinch to zoom</small><span class="chev">›</span></a>` : ""}<a class="evt" href="#/covers"><b>Covers by collection</b><small>Each issue's cover, for the collections on this device</small><span class="chev">›</span></a></div>`;
   },
   library() {
     const list = [...books].sort((a, b) => a.title.localeCompare(b.title));
@@ -487,7 +488,7 @@ const V = {
       <h2 class="h2">All collections (A–Z)</h2><div class="list">${list.map((b) => `<div class="line"><a href="#/book/${b.id}">${esc(b.title)}</a><span class="yr">${gb(b.size)}</span><button class="x" data-remove="${b.id}" aria-label="Remove">✕</button></div>`).join("")}</div>`;
   },
   covers() {
-    return head("All covers", ["Saved", "#/favorites"]) + timelineOrder().map((b) =>
+    return head("Covers by collection", ["Saved", "#/favorites"]) + timelineOrder().filter((b) => b.title !== "All Covers").map((b) =>
       `<section class="cgrid"><h2><a href="#/book/${b.id}">${esc(b.title)}</a></h2><div>${units(b).map((ci) => `<a href="javascript:void 0" data-play="${b.id}" data-page="${b.chapters[ci].page}" title="${esc(b.chapters[ci].label)}">${thumb(b, b.chapters[ci].page, "cc")}</a>`).join("")}</div></section>`).join("");
   },
 };
