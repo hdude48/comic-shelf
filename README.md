@@ -12,7 +12,9 @@ This repository contains only the app. It has no comics and no catalog data.
 
 1. Open the app's GitHub Pages address in Safari.
 2. Tap Share → Add to Home Screen.
-3. Open it from the home screen and go to Library → Import files.
+3. Open it from the home screen and follow the setup screen. You can add more later in Saved → Manage library → Import files.
+
+If the catalog has a `setup.parts` list (`[["<epub name>", <bytes>], …]` per folder), setup goes folder by folder, shows progress, skips what's already there and carries on after an interruption.
 
 After the first load it works with no connection.
 

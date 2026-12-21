@@ -148,6 +148,7 @@ async function importEpub(file, status) {
   await wcall({ type: "write", path: `books/${id}.epub`, blob: file }, (p) => status(`Copying ${title}…`, p * 0.8));
   delete fileCache[id]; delete idxCache[id];
   const f = await bookFile(id);
+  if (f.size !== file.size) throw new Error("didn't copy completely, add it again");
   const ents = await Zip.entries(f);
   const imgs = Object.keys(ents).filter((n) => /^OEBPS\/images\/p\d+\.jpg$/.test(n)).sort();
   if (!imgs.length) throw new Error(`${title}: no comic pages found`);
@@ -182,30 +183,71 @@ async function importEpub(file, status) {
   books.push({ id, title, pages: imgs.length, chapters, size: file.size, added: Date.now() });
   saveBooks();
 }
+let importing = false;
 async function importFiles(fileList) {
-  const box = $("#importStatus");
-  const status = (msg, p) => { if (box) box.innerHTML = `<div>${esc(msg)}</div><progress max="1" value="${p || 0}"></progress>`; };
-  if (navigator.storage && navigator.storage.persist) { try { await navigator.storage.persist(); } catch {} }
-  const files = [...fileList], errors = [];
-  let done = 0;
-  for (const f of files.filter((f) => /\.json$/i.test(f.name))) {
-    try {
-      const c = JSON.parse(await f.text());
-      if (!c.collections) throw new Error("not a catalog file");
-      await writeJSON("catalog.json", c); catalog = c; done++;
-    } catch (e) { errors.push(`${f.name}: ${e.message}`); }
-  }
-  for (const f of files.filter((f) => TILE_RE.test(f.name))) {   // home tile pictures: tile-release.jpg, tile-stories.jpg, ...
-    try { await wcall({ type: "write", path: `tiles/${f.name.match(TILE_RE)[1].toLowerCase()}`, blob: f }); done++; } catch (e) { errors.push(`${f.name}: ${e.message}`); }
-  }
-  await loadTiles();
-  for (const f of files.filter((f) => /\.epub$/i.test(f.name))) {
-    try { await importEpub(f, status); done++; } catch (e) { errors.push(`${f.name}: ${e.message}`); if (/storage space/.test(e.message)) break; }
+  if (importing) return;
+  importing = true;
+  let lock = null;                                       // keep the screen on: iPad pauses the app when it locks
+  const awake = async () => { try { if (navigator.wakeLock && !document.hidden) lock = await navigator.wakeLock.request("screen"); } catch {} };
+  document.addEventListener("visibilitychange", awake); await awake();
+  const show = (h) => { const box = $("#importStatus"); if (box) box.innerHTML = h; };
+  const inSetup = !!$(".setup"), errors = [];
+  if (inSetup) document.body.classList.add("busy");
+  let done = 0, skipped = 0, full = false;
+  try {
+    if (navigator.storage && navigator.storage.persist) { try { await navigator.storage.persist(); } catch {} }
+    const files = [...fileList].filter((f) => !f.name.startsWith("."));
+    for (const f of files.filter((f) => /\.json$/i.test(f.name))) {
+      try {
+        const c = JSON.parse(await f.text());
+        if (!c.collections) throw new Error("not a catalog file");
+        await writeJSON("catalog.json", c); catalog = c; done++;
+      } catch (e) { errors.push(`${f.name}: ${e.message}`); }
+    }
+    for (const f of files.filter((f) => TILE_RE.test(f.name))) {   // home tile pictures: tile-release.jpg, tile-stories.jpg, ...
+      try { await wcall({ type: "write", path: `tiles/${f.name.match(TILE_RE)[1].toLowerCase()}`, blob: f }); done++; } catch (e) { errors.push(`${f.name}: ${e.message}`); }
+    }
+    await loadTiles();
+    // a collection that is already here at the same size is skipped, so an interrupted import just carries on
+    const all = files.filter((f) => /\.epub$/i.test(f.name));
+    const todo = all.filter((f) => { const b = byTitle(f.name.replace(/\.epub$/i, "")); return !(all.length > 1 && b && b.size === f.size); });
+    skipped = all.length - todo.length;
+    const total = todo.reduce((n, f) => n + f.size, 0), t0 = Date.now(); let before = 0;
+    for (const [n, f] of todo.entries()) {
+      const status = (msg, p) => {
+        const got = before + f.size * (p || 0), s = (Date.now() - t0) / 1000, left = got > 5e7 ? Math.ceil((total - got) * s / got / 60) : 0;
+        show(`<div><b>Adding ${n + 1} of ${todo.length}</b>${left ? ` · about ${left} min left` : ""}</div><progress max="1" value="${total ? got / total : 0}"></progress><div class="now">${esc(msg)}</div>`);
+      };
+      try { await importEpub(f, status); done++; }
+      catch (e) { errors.push(`${f.name}: ${e.message}`); if (/storage space/.test(e.message)) { full = true; break; } }
+      before += f.size;
+    }
+  } finally {
+    importing = false; document.body.classList.remove("busy"); document.removeEventListener("visibilitychange", awake);
+    if (lock) lock.release().catch(() => {});
   }
   buildIndex();
-  if (box) box.innerHTML = `<div>${done} file(s) added.</div>` + errors.map((e) => `<div class="err">${esc(e)}</div>`).join("");
+  if (inSetup) {
+    setupNote = { done, skipped, full, errors };
+    if (location.hash === "#/setup") render(); else location.hash = "#/setup";
+    return;
+  }
+  show(`<div>${done} file(s) added${skipped ? `, ${skipped} already here` : ""}.</div>` + errors.map((e) => `<div class="err">${esc(e)}</div>`).join(""));
   setTimeout(render, errors.length ? 4000 : 800);
 }
+// ---------- first-time setup ----------
+let setupNote = null;
+const FOLDERS = "cookieStore" in window || !("ontouchend" in document);   // iPadOS 18.4+ can hand over a whole folder; older ones pick files
+function setupState() {
+  const P = (catalog && catalog.setup && catalog.setup.parts) || [];
+  const has = ([t, n]) => { const b = byTitle(t); return b && b.size === n; };
+  const parts = P.map((p) => ({ total: p.length, have: p.filter(has).length }));
+  return { parts, total: parts.reduce((n, p) => n + p.total, 0), have: parts.reduce((n, p) => n + p.have, 0), next: parts.findIndex((p) => p.have < p.total) };
+}
+const setupBanner = () => {
+  const S = setupState(); if (!S.parts.length || S.next < 0 || LS("setupDone", false)) return "";
+  return `<a class="evt setupbar" href="#/setup"><b>Finish setting up</b><small>${S.have} of ${S.total} collections added</small><span class="chev">›</span></a>`;
+};
 async function removeBook(id) {
   const b = byId(id); if (!b || !confirm(`Remove "${b.title}" from this device?`)) return;
   for (const p of [`books/${id}.epub`, `idx/${id}.json`, `thumbs/${id}`]) await wcall({ type: "remove", path: p });
@@ -250,15 +292,33 @@ function tileArt(titles, key) {
   const fill = Array.from({ length: 12 }, (_, i) => bs[(i * 5) % bs.length]); // repeat covers so the collage has no gaps
   return `<div class="art">${fill.map((b) => thumb(b)).join("")}</div>`;
 }
-function empty() {
+const empty = () => V.setup();
+function setupView() {
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  if (ios && !navigator.standalone) return `<div class="empty setup"><h1>Welcome to your Marvel Library</h1>
-    <p><b>First, put the app on your Home Screen:</b> tap the Share button <span class="ico">⬆︎</span> at the top of Safari, then <b>Add to Home Screen</b>, then <b>Add</b>.</p>
-    <p>Then close Safari and open <b>Comic Shelf</b> from your Home Screen to finish setting up.</p></div>`;
-  return `<div class="empty setup"><h1>Welcome to your Marvel Library</h1>
-    <p>Tap the button, open the folder with the comics, tap <b>Select</b> → <b>Select All</b>, then <b>Open</b>.</p>
-    <label class="btn primary">Add the collection<input id="picker" type="file" multiple hidden></label>
-    <div id="importStatus"></div><p class="hint">Everything is copied into the app, so it works offline. Keep the screen on until it finishes.</p></div>`;
+  const wrap = (h) => `<div class="empty setup"><h1>${esc((catalog && catalog.title) || "Welcome to your Marvel Library")}</h1>${h}</div>`;
+  if (ios && !(navigator.storage && navigator.storage.estimate)) return wrap(`<p><b>This iPad needs an update first.</b> Open Settings → General → Software Update, install the newest iPadOS, then come back to this page.</p>`);
+  if (ios && !navigator.standalone) return wrap(`<p class="step"><i>1</i><span>Tap the <b>Share</b> button at the top of Safari (a square with an arrow pointing up). If you don't see it, tap <b>•••</b> first.</span></p>
+    <p class="step"><i>2</i><span>Tap <b>Add to Home Screen</b>, then <b>Add</b>. Leave <b>Open as Web App</b> on if you see it.</span></p>
+    <p class="step"><i>3</i><span>Close Safari and open <b>Comic Shelf</b> from the Home Screen. Setup carries on there.</span></p>`);
+  const S = setupState(), N = setupNote;
+  if (S.parts.length && S.next < 0) return wrap(`<p class="big">You're all set!</p><p>All ${S.total} collections are on this device and work without the internet. You can unplug the drive.</p>
+    <a class="btn primary" href="#/home">Start reading</a><p class="hint">Last thing: restart the iPad once. That frees the space it used while copying.</p>`);
+  const part = S.next < 0 ? 1 : S.next + 1, dots = S.parts.map((p, i) => `<li class="${p.have === p.total ? "ok" : i === S.next ? "cur" : ""}">${p.have === p.total ? "✓" : i + 1}<small>${p.have}/${p.total}</small></li>`).join("");
+  const note = N ? (N.full ? `<p class="err">The iPad ran out of space. Everything added so far is kept. Close Comic Shelf completely, free up some space, then open it and carry on.</p>`
+    : N.errors.length ? `<p class="err">${N.errors.length} couldn't be added. Check the drive is plugged in and choose the same folder again: finished ones are skipped.<br><small>${N.errors.slice(0, 3).map(esc).join("<br>")}</small></p>`
+    : !N.done && !N.skipped ? `<p class="err">There were no comics in that folder. Open <b>Comic Shelf</b> on the drive and choose <b>Part ${part}</b>.</p>` : "") : "";
+  const how = FOLDERS ? `Tap the button, find the drive on the left, open <b>Comic Shelf</b>, open <b>Part ${part}</b>, then tap <b>Open</b>.`
+    : `Tap the button, tap <b>Choose Files</b>, find the drive on the left, open <b>Comic Shelf</b>, open <b>Part ${part}</b>, select every file in it, then tap <b>Open</b>.`;
+  return wrap(`${dots ? `<ol class="dots">${dots}</ol>` : ""}${note}
+    <div class="pick"><p>${S.have ? `<b>Next: Part ${part} of ${S.parts.length}.</b> ` : "<b>Plug in the drive.</b> "}${how}</p>
+    <label class="btn primary">Add Part ${part}<input id="picker" type="file" multiple ${FOLDERS ? "webkitdirectory" : ""} hidden></label>
+    ${FOLDERS ? `<p class="hint">After you tap Open, the iPad reads the folder first. That can take a few minutes with nothing moving on screen, so leave it be.</p>` : ""}</div>
+    <div id="importStatus"></div>
+    <p class="hint">Keep Comic Shelf open and the drive plugged in while it copies. If it's interrupted, choose the same part again and it carries on where it stopped.</p>
+    ${S.have ? `<p class="hint idle">Less than 65 GB free on this iPad? Swipe Comic Shelf closed and open it again before each part. That clears the iPad's temporary copies.</p>` : ""}
+    ${FOLDERS && !S.have ? `<p class="hint idle">More than 65 GB free? Choose the whole <b>Comic Shelf</b> folder instead of Part 1 to add everything in one go.</p>` : ""}
+    ${FOLDERS ? `<p class="hint"><label class="lnk">Choose files instead<input id="picker2" type="file" multiple hidden></label></p>` : ""}
+    ${books.length ? `<p class="hint"><a href="#/home" data-setupdone>Stop here and start reading</a></p>` : ""}`);
 }
 function eras() {
   const E = CAT("eras"); if (E.length) return E;
@@ -330,6 +390,7 @@ function ckStats(items) { const own = items.filter((i) => i.key && where(i.key).
 
 // ---------- views ----------
 const V = {
+  setup() { return setupView(); },
   home() {
     if (!books.length) return empty();
     const recent = [
@@ -346,7 +407,7 @@ const V = {
     const favs = books.filter((b) => fav[b.title]).sort((a, b) => fav[b.title] - fav[a.title]).map((b) => card(b));
     return `<header class="top"><h1>${esc((catalog && catalog.title) || "Comic Shelf")}</h1><p class="sub">${books.length} collections on this device</p></header>
       <a class="search" href="#/search">⌕ Search titles, characters or issues</a>` +
-      row("Continue reading", cont) +
+      setupBanner() + row("Continue reading", cont) +
       `<h2 class="h2">Browse</h2><div class="tiles">` +
       tile("#/release", "By Release", `All ${Object.keys((catalog && catalog.collections) || {}).filter((t) => t !== "All Covers").length || books.length} collections, oldest first`, timelineOrder().map((b) => b.title), "release") +
       tile("#/stories", "By Stories", `${CAT("checklists").filter((c) => c.canon !== false).length} events &amp; runs · ${CAT("checklists").filter((c) => c.canon === false).length} multiverse`, CAT("checklists").map((c) => (allItems(c).map((i) => where(i.key || "")[0]).find(Boolean) || {}).b).filter(Boolean).map((b) => b.title).reverse(), "stories") +
@@ -492,8 +553,8 @@ const V = {
     const v = catalog ? (catalog.version === 2 ? `Catalog loaded: ${Object.keys(catalog.collections).length} collections, ${CAT("checklists").length} checklists.` : "An older catalog is loaded: import the new catalog file for eras, checklists and film & TV.") : "No catalog loaded yet.";
     return head("Library", ["Saved", "#/favorites"], `${books.length} collections · ${gb(books.reduce((n, b) => n + b.size, 0))}`) +
       `<section class="panel"><label class="btn primary">Import files<input id="picker" type="file" multiple hidden></label>
-      <a class="btn" href="#/covers">All covers</a>
-      <p class="hint">Pick collection files (.epub), the catalog file (.json) and the home tile pictures (tile-….jpg). They're copied into this app, so they stay on this device and work offline. Importing the same collection again replaces it.</p>
+      <a class="btn" href="#/setup">Setup</a>
+      <p class="hint">Pick collection files (.epub), the catalog file (.json) and the home tile pictures (tile-….jpg). They're copied into this app, so they stay on this device and work offline. Collections that are already here are skipped; to replace one, import it on its own.</p>
       <p class="hint">${esc(v)}</p><div id="importStatus"></div><p class="hint" id="storeInfo"></p>
       <button class="btn" data-clearhist>Clear reading history</button><p class="hint">Empties Continue reading and marks every issue unread. Saved collections and bookmarks stay.</p></section>
       <h2 class="h2">All collections (A–Z)</h2><div class="list">${list.map((b) => `<div class="line"><a href="#/book/${b.id}">${esc(b.title)}</a><span class="yr">${gb(b.size)}</span><button class="x" data-remove="${b.id}" aria-label="Remove">✕</button></div>`).join("")}</div>`;
@@ -525,13 +586,14 @@ function searchResults(q) {
 async function render() {
   const [r, a1, a2] = location.hash.replace(/^#\//, "").split("/").map((x) => decodeURIComponent(x || ""));
   const name = V[r] ? r : "home";
-  const tab = { home: "home", release: "home", checklist: "home", stories: "home", characters: "home", character: "home", screen: "home", book: "home", covers: "favorites", library: "favorites" }[name] || name;
+  const tab = { home: "home", setup: "home", release: "home", checklist: "home", stories: "home", characters: "home", character: "home", screen: "home", book: "home", covers: "favorites", library: "favorites" }[name] || name;
   document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
   const y = name === lastView.name && a1 === lastView.a1 ? window.scrollY : 0;
   view.innerHTML = V[name](a1, a2);
   window.scrollTo(0, y); lastView = { name, a1 };
   hydrateThumbs();
   const pk = $("#picker"); if (pk) pk.onchange = () => importFiles(pk.files);
+  const pk2 = $("#picker2"); if (pk2) pk2.onchange = () => importFiles(pk2.files);
   const q = $("#q");
   if (q) { q.oninput = () => { $("#qres").innerHTML = searchResults(q.value); hydrateThumbs(); history.replaceState(null, "", "#/search/" + encodeURIComponent(q.value)); }; if (!a1) q.focus(); }
   const si = $("#storeInfo");
@@ -546,6 +608,7 @@ view.addEventListener("click", (e) => {
     if (confirm("Clear all reading history? Continue reading empties and every issue goes back to unread.")) { prog = {}; read = {}; ctxs = {}; saveProg(); saveRead(); save("ctxs", ctxs); render(); }
     return;
   }
+  if (e.target.closest("[data-setupdone]")) save("setupDone", true);
   const h = e.target.closest("[data-hide]");
   if (h) {                       // remove from Continue reading; progress is kept, and reading it again brings it back
     e.preventDefault(); e.stopPropagation();

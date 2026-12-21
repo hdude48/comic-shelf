@@ -14,12 +14,15 @@ async function writeBlob(path, blob, id) {
     let off = 0, lastSent = 0;
     while (off < blob.size) {
       const buf = new Uint8Array(await blob.slice(off, off + CH).arrayBuffer());
-      h.write(buf, { at: off });
+      // a full device can write only part of the data without raising an error
+      if (!buf.length) throw new Error("couldn't be read; check the drive is still plugged in.");
+      if (h.write(buf, { at: off }) !== buf.length) throw new DOMException("full", "QuotaExceededError");
       off += buf.length;
       if (id && (off - lastSent > (32 << 20) || off === blob.size)) { lastSent = off; self.postMessage({ id, progress: off / blob.size }); }
     }
     h.flush();
-  } finally { h.close(); }
+  } catch (e) { try { h.truncate(0); } catch {} throw e; }   // don't leave part of a file taking up space
+  finally { h.close(); }
 }
 async function remove(path) {
   const parts = path.split("/");

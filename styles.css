@@ -236,3 +236,21 @@ details.tie summary { list-style: none; cursor: pointer; padding: 8px 0 4px; dis
 details.tie summary::-webkit-details-marker { display: none; }
 details.tie summary small { flex-basis: 100%; color: var(--mute); font-size: 12px; }
 details.tie .btn { margin-top: 8px; }
+
+/* first-time setup */
+.setup .step { display: flex; gap: 14px; text-align: left; align-items: flex-start; }
+.setup .step i { flex: 0 0 30px; height: 30px; line-height: 30px; border-radius: 50%; background: var(--red); color: #fff; font-style: normal; font-weight: 800; text-align: center; }
+.setup .big { font-size: 24px; font-weight: 800; }
+.empty.setup p.hint { color: var(--mute); font-size: 14px; }
+.empty.setup p.err { color: #ff8a80; }
+.setup progress { width: 100%; margin: 10px 0; }
+.setup .now { color: var(--mute); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setup .lnk, .setup .hint a { text-decoration: underline; cursor: pointer; color: inherit; }
+.dots { list-style: none; display: flex; justify-content: center; gap: 12px; margin: 20px 0; padding: 0; }
+.dots li { width: 46px; height: 46px; line-height: 44px; border-radius: 50%; border: 2px solid #39404e; font-weight: 800; color: var(--mute); margin-bottom: 18px; }
+.dots li small { display: block; line-height: 16px; font-size: 11px; font-weight: 500; margin-top: 4px; }
+.dots li.cur { border-color: var(--red); color: var(--ink); }
+.dots li.ok { background: #1f8a4c; border-color: #1f8a4c; color: #fff; }
+.dots li.ok small { color: var(--mute); }
+body.busy .pick, body.busy .idle, body.busy .setup .hint .lnk, body.busy .setup .hint a, body.busy .setup .err, body.busy #tabs { display: none; }
+.setupbar { margin: 0 22px 18px; }
