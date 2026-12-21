@@ -301,7 +301,7 @@ function setupView() {
     <p class="step"><i>2</i><span>Tap <b>Add to Home Screen</b>, then <b>Add</b>. Leave <b>Open as Web App</b> on if you see it.</span></p>
     <p class="step"><i>3</i><span>Close Safari and open <b>Comic Shelf</b> from the Home Screen. Setup carries on there.</span></p>`);
   const S = setupState(), N = setupNote;
-  if (S.parts.length && S.next < 0) return wrap(`<p class="big">You're all set!</p><p>All ${S.total} collections are on this device and work without the internet. You can unplug the drive.</p>
+  if (S.parts.length && S.next < 0) return wrap(`<p class="allset">You're all set!</p><p>All ${S.total} collections are on this device and work without the internet. You can unplug the drive.</p>
     <a class="btn primary" href="#/home">Start reading</a><p class="hint">Last thing: restart the iPad once. That frees the space it used while copying.</p>`);
   const part = S.next < 0 ? 1 : S.next + 1, dots = S.parts.map((p, i) => `<li class="${p.have === p.total ? "ok" : i === S.next ? "cur" : ""}">${p.have === p.total ? "✓" : i + 1}<small>${p.have}/${p.total}</small></li>`).join("");
   const note = N ? (N.full ? `<p class="err">The iPad ran out of space. Everything added so far is kept. Close Comic Shelf completely, free up some space, then open it and carry on.</p>`

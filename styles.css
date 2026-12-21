@@ -240,7 +240,7 @@ details.tie .btn { margin-top: 8px; }
 /* first-time setup */
 .setup .step { display: flex; gap: 14px; text-align: left; align-items: flex-start; }
 .setup .step i { flex: 0 0 30px; height: 30px; line-height: 30px; border-radius: 50%; background: var(--red); color: #fff; font-style: normal; font-weight: 800; text-align: center; }
-.setup .big { font-size: 24px; font-weight: 800; }
+.empty.setup p.allset { font-size: 24px; font-weight: 800; }
 .empty.setup p.hint { color: var(--mute); font-size: 14px; }
 .empty.setup p.err { color: #ff8a80; }
 .setup progress { width: 100%; margin: 10px 0; }
