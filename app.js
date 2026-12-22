@@ -306,7 +306,7 @@ async function importFiles(fileList) {
 // so show a running clock: it proves the app is alive and says what is being waited for.
 let waiting = 0;
 // The last few import steps are kept on the device and shown on the setup screen, so a screenshot tells what went wrong.
-const APPV = "16";
+const APPV = "17";
 const logTry = (t) => save("tries", [...LS("tries", []), `${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ${t}`].slice(-5));
 if (/picker opened|received/.test(LS("tries", []).slice(-1)[0] || "")) logTry("app restarted before it finished");
 async function showDiag() {
@@ -338,7 +338,7 @@ const FOLDERS = "cookieStore" in window || !("ontouchend" in document);   // iPa
 function setupState() {
   const P = (catalog && catalog.setup && catalog.setup.parts) || [];
   const has = ([t, n]) => { const b = byTitle(t); return b && b.size === n; };
-  const parts = P.map((p) => ({ total: p.length, have: p.filter(has).length }));
+  const parts = P.map((p) => ({ total: p.length, have: p.filter(has).length, left: p.filter((x) => !has(x)) }));
   return { parts, total: parts.reduce((n, p) => n + p.total, 0), have: parts.reduce((n, p) => n + p.have, 0), next: parts.findIndex((p) => p.have < p.total) };
 }
 const setupBanner = () => {
@@ -406,13 +406,15 @@ function setupView() {
     : !N.done && !N.skipped ? `<p class="err">There were no comics in that folder. Open <b>Comic Shelf</b> on the drive and choose <b>Part ${part}</b>.</p>` : "") : "";
   const how = FOLDERS ? `Tap the button, find the drive on the left, open <b>Comic Shelf</b>, open <b>Part ${part}</b>, then tap <b>Open</b>.`
     : `Tap the button, tap <b>Choose Files</b>, find the drive on the left, open <b>Comic Shelf</b>, open <b>Part ${part}</b>, select every file in it, then tap <b>Open</b>.`;
+  const cur = S.parts[S.next], sz = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
+  const left = cur && cur.have ? `<div class="left"><b>Still to add from Part ${part}: ${cur.left.length} comics, ${sz(cur.left.reduce((n, x) => n + x[1], 0))}</b><ul>${[...cur.left].sort((a, b) => a[0].localeCompare(b[0])).map(([t, n]) => `<li>${esc(t)} <small>${sz(n)}</small></li>`).join("")}</ul><small>Short on space? Use “Choose files instead” and pick a few of these at a time.</small></div>` : "";
   return wrap(`${dots ? `<ol class="dots">${dots}</ol>` : ""}${note}
-    <div class="pick"><p>${S.have ? `<b>Next: Part ${part} of ${S.parts.length}.</b> ` : "<b>Plug in the drive.</b> "}${how}</p>
+    ${left}<div class="pick"><p>${S.have ? `<b>Next: Part ${part} of ${S.parts.length}.</b> ` : "<b>Plug in the drive.</b> "}${how}</p>
     <label class="btn primary">Add Part ${part}<input id="picker" type="file" multiple ${FOLDERS ? "webkitdirectory" : ""} hidden></label>
     ${FOLDERS ? `<p class="hint">After you tap Open, the iPad reads the folder first. That can take several minutes. A running clock appears below while it works.</p>` : ""}</div>
     <div id="importStatus"></div>
     <p class="hint">Keep Comic Shelf open and the drive plugged in while it copies. If it's interrupted, choose the same part again and it carries on where it stopped.</p>
-    ${S.have ? `<p class="hint idle">If the iPad says it's full, restart it, then open Comic Shelf and carry on. A restart clears its temporary copies.</p>` : ""}
+    ${S.have ? `<p class="hint idle">The iPad needs about twice a part's size free while copying. If it says it's full, the comics already added are safe. Free up some space, then carry on.</p>` : ""}
     ${FOLDERS ? `<p class="hint">Folder not working? <label class="lnk">Choose files instead<input id="picker2" type="file" multiple hidden></label></p>` : ""}
     ${books.length ? `<p class="hint"><a href="#/home" data-setupdone>Stop here and start reading</a></p>` : ""}
     <p class="hint" id="diag"></p>`);

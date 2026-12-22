@@ -1,6 +1,6 @@
 // Keeps the app itself on the device so it opens with no connection. The comics are never
 // fetched from the network: they live in the app's own storage.
-const VERSION = "shelf-v16";
+const VERSION = "shelf-v17";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "zip.js", "worker.js", "manifest.webmanifest",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
