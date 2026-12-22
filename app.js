@@ -17,6 +17,7 @@ W.onmessage = (e) => {
   if (m.done) { delete pending[m.id]; p.res(); }
   if (m.error) { delete pending[m.id]; p.rej(new Error(m.error)); }
 };
+W.onerror = (e) => { for (const id in pending) { pending[id].rej(new Error("The copier stopped" + (e.message ? ": " + e.message : ""))); delete pending[id]; } };
 const wcall = (msg, onp) => new Promise((res, rej) => { const id = ++wid; pending[id] = { res, rej, onp }; W.postMessage({ ...msg, id }); });
 async function readFile(path) {
   const parts = path.split("/"); let d = await navigator.storage.getDirectory();
@@ -186,17 +187,19 @@ async function importEpub(file, status) {
 let importing = false;
 async function importFiles(fileList) {
   if (importing) return;
-  importing = true;
+  importing = true; stopWaiting();
+  const picked = [...fileList];                          // take the list now, before anything can pause
   let lock = null;                                       // keep the screen on: iPad pauses the app when it locks
   const awake = async () => { try { if (navigator.wakeLock && !document.hidden) lock = await navigator.wakeLock.request("screen"); } catch {} };
-  document.addEventListener("visibilitychange", awake); await awake();
+  document.addEventListener("visibilitychange", awake); awake();   // never wait for it: some iPads don't answer
   const show = (h) => { const box = $("#importStatus"); if (box) box.innerHTML = h; };
   const inSetup = !!$(".setup"), errors = [];
   if (inSetup) document.body.classList.add("busy");
   let done = 0, skipped = 0, full = false;
+  show(`<div><b>Found ${picked.filter((f) => /\.epub$/i.test(f.name)).length} comics.</b> Getting ready…</div><progress></progress>`);
   try {
-    if (navigator.storage && navigator.storage.persist) { try { await navigator.storage.persist(); } catch {} }
-    const files = [...fileList].filter((f) => !f.name.startsWith("."));
+    if (navigator.storage && navigator.storage.persist) await Promise.race([navigator.storage.persist().catch(() => {}), new Promise((ok) => setTimeout(ok, 3000))]);
+    const files = picked.filter((f) => !f.name.startsWith("."));
     for (const f of files.filter((f) => /\.json$/i.test(f.name))) {
       try {
         const c = JSON.parse(await f.text());
@@ -222,7 +225,8 @@ async function importFiles(fileList) {
       catch (e) { errors.push(`${f.name}: ${e.message}`); if (/storage space/.test(e.message)) { full = true; break; } }
       before += f.size;
     }
-  } finally {
+  } catch (e) { errors.push(String(e && e.message || e)); }
+  finally {
     importing = false; document.body.classList.remove("busy"); document.removeEventListener("visibilitychange", awake);
     if (lock) lock.release().catch(() => {});
   }
@@ -234,6 +238,25 @@ async function importFiles(fileList) {
   }
   show(`<div>${done} file(s) added${skipped ? `, ${skipped} already here` : ""}.</div>` + errors.map((e) => `<div class="err">${esc(e)}</div>`).join(""));
   setTimeout(render, errors.length ? 4000 : 800);
+}
+// From tapping the button until the iPad hands the files over, the app hears nothing (a 5 GB folder takes minutes),
+// so show a running clock: it proves the app is alive and says what is being waited for.
+let waiting = 0;
+function stopWaiting() { clearInterval(waiting); waiting = 0; const box = $("#importStatus"); if (box) box.innerHTML = ""; }
+function startWaiting(folder) {
+  stopWaiting(); const t0 = Date.now();
+  const tick = () => {
+    const box = $("#importStatus"); if (!box) return stopWaiting();
+    const s = Math.floor((Date.now() - t0) / 1000);
+    box.innerHTML = `<div><b>Waiting for the iPad to hand over the files · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}</b></div><progress></progress><div class="wait">${folder ? "A whole part is about 5 GB and can take 10 minutes or more here. Copying starts by itself." : "Big files take a few minutes. Copying starts by itself."} Keep this screen open.</div>`;
+  };
+  tick(); waiting = setInterval(tick, 1000);
+}
+function wirePicker(el) {
+  if (!el) return;
+  el.onclick = () => { el.value = ""; startWaiting(el.webkitdirectory); };   // cleared so choosing the same folder again still counts
+  el.addEventListener("cancel", stopWaiting);
+  el.onchange = () => importFiles(el.files);
 }
 // ---------- first-time setup ----------
 let setupNote = null;
@@ -312,12 +335,12 @@ function setupView() {
   return wrap(`${dots ? `<ol class="dots">${dots}</ol>` : ""}${note}
     <div class="pick"><p>${S.have ? `<b>Next: Part ${part} of ${S.parts.length}.</b> ` : "<b>Plug in the drive.</b> "}${how}</p>
     <label class="btn primary">Add Part ${part}<input id="picker" type="file" multiple ${FOLDERS ? "webkitdirectory" : ""} hidden></label>
-    ${FOLDERS ? `<p class="hint">After you tap Open, the iPad reads the folder first. That can take a few minutes with nothing moving on screen, so leave it be.</p>` : ""}</div>
+    ${FOLDERS ? `<p class="hint">After you tap Open, the iPad reads the folder first. That can take several minutes. A running clock appears below while it works.</p>` : ""}</div>
     <div id="importStatus"></div>
     <p class="hint">Keep Comic Shelf open and the drive plugged in while it copies. If it's interrupted, choose the same part again and it carries on where it stopped.</p>
     ${S.have ? `<p class="hint idle">Less than 65 GB free on this iPad? Swipe Comic Shelf closed and open it again before each part. That clears the iPad's temporary copies.</p>` : ""}
     ${FOLDERS && !S.have ? `<p class="hint idle">More than 65 GB free? Choose the whole <b>Comic Shelf</b> folder instead of Part 1 to add everything in one go.</p>` : ""}
-    ${FOLDERS ? `<p class="hint"><label class="lnk">Choose files instead<input id="picker2" type="file" multiple hidden></label></p>` : ""}
+    ${FOLDERS ? `<p class="hint">Folder not working? <label class="lnk">Choose files instead<input id="picker2" type="file" multiple hidden></label></p>` : ""}
     ${books.length ? `<p class="hint"><a href="#/home" data-setupdone>Stop here and start reading</a></p>` : ""}`);
 }
 function eras() {
@@ -592,8 +615,8 @@ async function render() {
   view.innerHTML = V[name](a1, a2);
   window.scrollTo(0, y); lastView = { name, a1 };
   hydrateThumbs();
-  const pk = $("#picker"); if (pk) pk.onchange = () => importFiles(pk.files);
-  const pk2 = $("#picker2"); if (pk2) pk2.onchange = () => importFiles(pk2.files);
+  wirePicker($("#picker"));
+  wirePicker($("#picker2"));
   const q = $("#q");
   if (q) { q.oninput = () => { $("#qres").innerHTML = searchResults(q.value); hydrateThumbs(); history.replaceState(null, "", "#/search/" + encodeURIComponent(q.value)); }; if (!a1) q.focus(); }
   const si = $("#storeInfo");
