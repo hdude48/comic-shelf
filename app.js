@@ -189,6 +189,7 @@ async function importFiles(fileList) {
   if (importing) return;
   importing = true; stopWaiting();
   const picked = [...fileList];                          // take the list now, before anything can pause
+  logTry(`received ${picked.length} files, ${(picked.reduce((n, f) => n + f.size, 0) / 1e9).toFixed(1)} GB`);
   let lock = null;                                       // keep the screen on: iPad pauses the app when it locks
   const awake = async () => { try { if (navigator.wakeLock && !document.hidden) lock = await navigator.wakeLock.request("screen"); } catch {} };
   document.addEventListener("visibilitychange", awake); awake();   // never wait for it: some iPads don't answer
@@ -230,6 +231,7 @@ async function importFiles(fileList) {
     importing = false; document.body.classList.remove("busy"); document.removeEventListener("visibilitychange", awake);
     if (lock) lock.release().catch(() => {});
   }
+  logTry(`finished: ${done} added, ${skipped} skipped, ${errors.length} failed${errors.length ? " (" + errors[0] + ")" : ""}`);
   buildIndex();
   if (inSetup) {
     setupNote = { done, skipped, full, errors };
@@ -242,9 +244,20 @@ async function importFiles(fileList) {
 // From tapping the button until the iPad hands the files over, the app hears nothing (a 5 GB folder takes minutes),
 // so show a running clock: it proves the app is alive and says what is being waited for.
 let waiting = 0;
+// The last few import steps are kept on the device and shown on the setup screen, so a screenshot tells what went wrong.
+const APPV = "15";
+const logTry = (t) => save("tries", [...LS("tries", []), `${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ${t}`].slice(-5));
+if (/picker opened|received/.test(LS("tries", []).slice(-1)[0] || "")) logTry("app restarted before it finished");
+async function showDiag() {
+  const el = $("#diag"); if (!el) return;
+  let n = 0, size = 0, use = "?", cap = "?";
+  try { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("books"); for await (const h of d.values()) { n++; size += (await h.getFile()).size; } } catch {}
+  try { const e = await navigator.storage.estimate(); use = (e.usage / 1e9).toFixed(1); cap = (e.quota / 1e9).toFixed(0); } catch {}
+  el.innerHTML = `<b>Status</b> · version ${APPV} · folders ${FOLDERS ? "yes" : "no"}<br>Comics inside this app: ${books.length} listed, ${n} stored (${(size / 1e9).toFixed(1)} GB)<br>App storage: ${use} of ${cap} GB` + LS("tries", []).map((t) => `<br>${esc(t)}`).join("");
+}
 function stopWaiting() { clearInterval(waiting); waiting = 0; const box = $("#importStatus"); if (box) box.innerHTML = ""; }
 function startWaiting(folder) {
-  stopWaiting(); const t0 = Date.now();
+  stopWaiting(); logTry(`picker opened (${folder ? "folder" : "files"})`); const t0 = Date.now();
   const tick = () => {
     const box = $("#importStatus"); if (!box) return stopWaiting();
     const s = Math.floor((Date.now() - t0) / 1000);
@@ -255,7 +268,7 @@ function startWaiting(folder) {
 function wirePicker(el) {
   if (!el) return;
   el.onclick = () => { el.value = ""; startWaiting(el.webkitdirectory); };   // cleared so choosing the same folder again still counts
-  el.addEventListener("cancel", stopWaiting);
+  el.addEventListener("cancel", () => { stopWaiting(); logTry("picker closed, nothing chosen"); showDiag(); });
   el.onchange = () => importFiles(el.files);
 }
 // ---------- first-time setup ----------
@@ -338,10 +351,10 @@ function setupView() {
     ${FOLDERS ? `<p class="hint">After you tap Open, the iPad reads the folder first. That can take several minutes. A running clock appears below while it works.</p>` : ""}</div>
     <div id="importStatus"></div>
     <p class="hint">Keep Comic Shelf open and the drive plugged in while it copies. If it's interrupted, choose the same part again and it carries on where it stopped.</p>
-    ${S.have ? `<p class="hint idle">Less than 65 GB free on this iPad? Swipe Comic Shelf closed and open it again before each part. That clears the iPad's temporary copies.</p>` : ""}
-    ${FOLDERS && !S.have ? `<p class="hint idle">More than 65 GB free? Choose the whole <b>Comic Shelf</b> folder instead of Part 1 to add everything in one go.</p>` : ""}
+    ${S.have ? `<p class="hint idle">Low on space? Swipe Comic Shelf closed and open it again before each part, so the iPad can clear its temporary copies.</p>` : ""}
     ${FOLDERS ? `<p class="hint">Folder not working? <label class="lnk">Choose files instead<input id="picker2" type="file" multiple hidden></label></p>` : ""}
-    ${books.length ? `<p class="hint"><a href="#/home" data-setupdone>Stop here and start reading</a></p>` : ""}`);
+    ${books.length ? `<p class="hint"><a href="#/home" data-setupdone>Stop here and start reading</a></p>` : ""}
+    <p class="hint" id="diag"></p>`);
 }
 function eras() {
   const E = CAT("eras"); if (E.length) return E;
@@ -616,7 +629,7 @@ async function render() {
   window.scrollTo(0, y); lastView = { name, a1 };
   hydrateThumbs();
   wirePicker($("#picker"));
-  wirePicker($("#picker2"));
+  wirePicker($("#picker2")); showDiag();
   const q = $("#q");
   if (q) { q.oninput = () => { $("#qres").innerHTML = searchResults(q.value); hydrateThumbs(); history.replaceState(null, "", "#/search/" + encodeURIComponent(q.value)); }; if (!a1) q.focus(); }
   const si = $("#storeInfo");
