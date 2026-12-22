@@ -35,7 +35,40 @@ let fav = LS("fav", {});            // collection title -> time favorited
 let marks = LS("marks", []);        // bookmarks: { id, page, label, t }
 let ctxs = LS("ctxs", {});          // checklist / reading path in progress -> { kind, ref, name, id, page, t }
 let catalog = null;
-const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+// The list of books and the reading progress live in two places: localStorage, and a copy next to the comics.
+// A device that fills up can lose localStorage while the comics themselves are fine. The copy alternates
+// between two files, so a write that fails on a full device never damages the last good one.
+const Safe = {
+  USER: ["prog", "read", "fav", "marks", "ctxs", "setupDone"], at: {}, slot: { books: 0, user: 0 }, timer: {}, chain: Promise.resolve(), ready: false,
+  group(k) { return k === "books" ? "books" : this.USER.includes(k) ? "user" : ""; },
+  touch(k) {
+    const g = this.group(k); if (!g || !this.ready) return;
+    this.at[g] = Date.now(); try { localStorage.setItem("at-" + g, this.at[g]); } catch {}
+    clearTimeout(this.timer[g]); this.timer[g] = setTimeout(() => this.flush(g), 800);
+  },
+  flush(g) {
+    clearTimeout(this.timer[g]); this.timer[g] = 0;
+    const v = g === "books" ? { books } : { prog, read, fav, marks, ctxs, setupDone: LS("setupDone", false) }, body = { t: this.at[g], v };
+    const job = () => { const n = this.slot[g]; return writeJSON(`state/${g}-${n}.json`, body).then(() => { this.slot[g] = 1 - n; }).catch(() => {}); };
+    return (this.chain = this.chain.then(job));
+  },
+  async restore() {
+    for (const g of ["books", "user"]) {
+      const c = (await Promise.all([0, 1].map(async (n) => ({ n, d: await readJSON(`state/${g}-${n}.json`) })))).filter((x) => x.d && x.d.v).sort((a, b) => b.d.t - a.d.t)[0];
+      if (!c) continue;
+      this.slot[g] = 1 - c.n;
+      if (c.d.t <= LS("at-" + g, 0)) continue;
+      const v = c.d.v;
+      if (g === "books") books = v.books;
+      else ({ prog, read, fav, marks, ctxs } = v);
+      for (const k in v) { try { localStorage.setItem(k, JSON.stringify(v[k])); } catch {} }
+      try { localStorage.setItem("at-" + g, c.d.t); } catch {}
+    }
+    this.ready = true;
+  },
+};
+document.addEventListener("visibilitychange", () => { if (document.hidden) for (const g in Safe.timer) if (Safe.timer[g]) Safe.flush(g); });
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} Safe.touch(k); };
 const saveBooks = () => save("books", books), saveProg = () => save("prog", prog), saveRead = () => save("read", read);
 const byId = (id) => books.find((b) => b.id === id);
 const byTitle = (t) => books.find((b) => b.title === t);
@@ -150,11 +183,16 @@ async function importEpub(file, status) {
   delete fileCache[id]; delete idxCache[id];
   const f = await bookFile(id);
   if (f.size !== file.size) throw new Error("didn't copy completely, add it again");
+  await indexBook(id, title, f, status);
+}
+// Reads a stored book's pages and chapters and lists it. "again": the book was indexed before, so only fill in what's missing.
+async function indexBook(id, title, f, status, again) {
   const ents = await Zip.entries(f);
   const imgs = Object.keys(ents).filter((n) => /^OEBPS\/images\/p\d+\.jpg$/.test(n)).sort();
   if (!imgs.length) throw new Error(`${title}: no comic pages found`);
-  const o = new Array(imgs.length), s = new Array(imgs.length);
-  for (let i = 0; i < imgs.length; i += 64) {
+  const old = again ? await readJSON(`idx/${id}.json`) : null, has = old && old.o && old.o.length === imgs.length;
+  const o = has ? old.o : new Array(imgs.length), s = has ? old.s : new Array(imgs.length);
+  if (!has) for (let i = 0; i < imgs.length; i += 64) {
     await Promise.all(imgs.slice(i, i + 64).map(async (n, k) => { const e = ents[n]; o[i + k] = await Zip.dataStart(f, e); s[i + k] = e.csize; }));
     status(`Indexing ${title}…`, 0.8 + 0.1 * (i / imgs.length));
   }
@@ -171,18 +209,41 @@ async function importEpub(file, status) {
     }
   }
   if (!chapters.length || chapters[0].page !== 0) chapters.unshift({ label: "Start", page: 0 });
-  await writeJSON(`idx/${id}.json`, { o, s });
+  if (!has) await writeJSON(`idx/${id}.json`, { o, s });
   const wanted = [...new Set(chapters.map((c) => c.page))];
   for (let i = 0; i < wanted.length; i++) {
     const p = wanted[i];
-    const t = await makeThumb(f.slice(o[p], o[p] + s[p], "image/jpeg"));
-    await wcall({ type: "write", path: `thumbs/${id}/${p}.jpg`, blob: t });
+    if (again) { const have = await readFile(`thumbs/${id}/${p}.jpg`).catch(() => null); if (have && have.size) continue; }
+    try {
+      const t = await makeThumb(f.slice(o[p], o[p] + s[p], "image/jpeg"));
+      await wcall({ type: "write", path: `thumbs/${id}/${p}.jpg`, blob: t });
+    } catch (e) { if (!again) throw e; }                 // a missing cover picture is no reason to leave a book out
     delete thumbCache[id + "/" + p];
     status(`Making covers for ${title}…`, 0.9 + 0.1 * (i / wanted.length));
   }
   books = books.filter((b) => b.id !== id);
-  books.push({ id, title, pages: imgs.length, chapters, size: file.size, added: Date.now() });
+  books.push({ id, title, pages: imgs.length, chapters, size: f.size, added: Date.now() });
   saveBooks();
+}
+// Comics that are stored but missing from the list (the list was lost) are listed again; books whose file is gone are dropped.
+async function recoverBooks() {
+  const files = new Map();
+  try {
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("books");
+    for await (const h of d.values()) if (h.name.endsWith(".epub")) files.set(h.name.slice(0, -5), (await h.getFile()).size);
+  } catch (e) { if (e.name !== "NotFoundError") return; }   // couldn't look: change nothing
+  const n0 = books.length; books = books.filter((b) => files.get(b.id) === b.size);
+  const dropped = n0 - books.length, titles = {}, want = {};
+  for (const t in (catalog && catalog.collections) || {}) titles[slug(t)] = t;
+  for (const p of (catalog && catalog.setup && catalog.setup.parts) || []) for (const [t, n] of p) want[slug(t)] = n;
+  const lost = [...files].filter(([id, n]) => n && !byId(id) && (!want[id] || want[id] === n));   // half-copied files are left for the next import
+  let back = 0;
+  for (const [i, [id]] of lost.entries()) {
+    view.innerHTML = `<div class="empty setup"><h1>Finding your comics</h1><p>${lost.length} are already on this device. Putting them back on the shelf…</p><progress max="${lost.length}" value="${i}"></progress></div>`;
+    try { await indexBook(id, titles[id] || id.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), await bookFile(id), () => {}, true); back++; } catch {}
+  }
+  if (lost.length || dropped) { if (dropped) saveBooks(); logTry(`list rebuilt: ${back} of ${lost.length} put back${dropped ? `, ${dropped} missing` : ""}`); }
+  if (byTitle("All Covers") && back && !Object.keys(fav).length) { fav["All Covers"] = Date.now(); save("fav", fav); }
 }
 let importing = false;
 async function importFiles(fileList) {
@@ -245,7 +306,7 @@ async function importFiles(fileList) {
 // so show a running clock: it proves the app is alive and says what is being waited for.
 let waiting = 0;
 // The last few import steps are kept on the device and shown on the setup screen, so a screenshot tells what went wrong.
-const APPV = "15";
+const APPV = "16";
 const logTry = (t) => save("tries", [...LS("tries", []), `${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ${t}`].slice(-5));
 if (/picker opened|received/.test(LS("tries", []).slice(-1)[0] || "")) logTry("app restarted before it finished");
 async function showDiag() {
@@ -351,7 +412,7 @@ function setupView() {
     ${FOLDERS ? `<p class="hint">After you tap Open, the iPad reads the folder first. That can take several minutes. A running clock appears below while it works.</p>` : ""}</div>
     <div id="importStatus"></div>
     <p class="hint">Keep Comic Shelf open and the drive plugged in while it copies. If it's interrupted, choose the same part again and it carries on where it stopped.</p>
-    ${S.have ? `<p class="hint idle">Low on space? Swipe Comic Shelf closed and open it again before each part, so the iPad can clear its temporary copies.</p>` : ""}
+    ${S.have ? `<p class="hint idle">If the iPad says it's full, restart it, then open Comic Shelf and carry on. A restart clears its temporary copies.</p>` : ""}
     ${FOLDERS ? `<p class="hint">Folder not working? <label class="lnk">Choose files instead<input id="picker2" type="file" multiple hidden></label></p>` : ""}
     ${books.length ? `<p class="hint"><a href="#/home" data-setupdone>Stop here and start reading</a></p>` : ""}
     <p class="hint" id="diag"></p>`);
@@ -888,11 +949,13 @@ const Zoom = {
 })();
 
 // ---------- start ----------
-window.addEventListener("hashchange", render);
+window.addEventListener("hashchange", () => { if (Safe.started) render(); });
 (async () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   catalog = await readJSON("catalog.json");
   await loadTiles();
+  await Safe.restore();
+  await recoverBooks(); Safe.started = true;
   buildIndex();
   render();
 })();
