@@ -163,16 +163,16 @@ function toggleRead(key) { if (read[key]) delete read[key]; else read[key] = Dat
 
 // ---------- import ----------
 async function makeThumb(blob, w = 300) {
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob), img = new Image(), c = document.createElement("canvas");
   try {
-    const img = new Image(); img.src = url; await img.decode();
+    img.src = url; await img.decode();
     let sx = 0, sw = img.naturalWidth; const sh = img.naturalHeight;
     if (sw > sh * 1.1) { sx = Math.floor(sw / 2); sw = sw - sx; } // wraparound cover: keep the front (right) half
     const h = Math.round(sh * w / sw);
-    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    c.width = w; c.height = h;
     c.getContext("2d").drawImage(img, sx, 0, sw, sh, 0, 0, w, h);
     return await new Promise((r) => c.toBlob(r, "image/jpeg", 0.8));
-  } finally { URL.revokeObjectURL(url); }
+  } finally { URL.revokeObjectURL(url); img.src = ""; c.width = c.height = 0; }   // free the full-size page now: iPads shut an app down for using too much memory
 }
 async function importEpub(file, status) {
   const title = file.name.replace(/\.epub$/i, "");
@@ -232,11 +232,15 @@ async function recoverBooks() {
     const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("books");
     for await (const h of d.values()) if (h.name.endsWith(".epub")) files.set(h.name.slice(0, -5), (await h.getFile()).size);
   } catch (e) { if (e.name !== "NotFoundError") return; }   // couldn't look: change nothing
-  const n0 = books.length; books = books.filter((b) => files.get(b.id) === b.size);
-  const dropped = n0 - books.length, titles = {}, want = {};
-  for (const t in (catalog && catalog.collections) || {}) titles[slug(t)] = t;
+  const want = {}, part = [];
   for (const p of (catalog && catalog.setup && catalog.setup.parts) || []) for (const [t, n] of p) want[slug(t)] = n;
-  const lost = [...files].filter(([id, n]) => n && !byId(id) && (!want[id] || want[id] === n));   // half-copied files are left for the next import
+  for (const [id, n] of files) if (!byId(id) && (!n || (want[id] && n < want[id]))) part.push(id);   // cut off while copying: only takes up space
+  for (const id of part) { try { await wcall({ type: "remove", path: `books/${id}.epub` }); files.delete(id); } catch {} }
+  if (part.length) logTry(`cleaned up ${part.length} half-copied`);
+  const n0 = books.length; books = books.filter((b) => files.get(b.id) === b.size);
+  const dropped = n0 - books.length, titles = {};
+  for (const t in (catalog && catalog.collections) || {}) titles[slug(t)] = t;
+  const lost = [...files].filter(([id, n]) => n && !byId(id) && (!want[id] || want[id] === n));
   let back = 0;
   for (const [i, [id]] of lost.entries()) {
     view.innerHTML = `<div class="empty setup"><h1>Finding your comics</h1><p>${lost.length} are already on this device. Putting them back on the shelf…</p><progress max="${lost.length}" value="${i}"></progress></div>`;
@@ -275,7 +279,7 @@ async function importFiles(fileList) {
     await loadTiles();
     // a collection that is already here at the same size is skipped, so an interrupted import just carries on
     const all = files.filter((f) => /\.epub$/i.test(f.name));
-    const todo = all.filter((f) => { const b = byTitle(f.name.replace(/\.epub$/i, "")); return !(all.length > 1 && b && b.size === f.size); });
+    const todo = all.filter((f) => { const b = byTitle(f.name.replace(/\.epub$/i, "")); return !(all.length > 1 && b && b.size === f.size); }).sort((a, b) => a.size - b.size);   // smallest first: more is finished if it gets interrupted
     skipped = all.length - todo.length;
     const total = todo.reduce((n, f) => n + f.size, 0), t0 = Date.now(); let before = 0;
     for (const [n, f] of todo.entries()) {
@@ -283,6 +287,7 @@ async function importFiles(fileList) {
         const got = before + f.size * (p || 0), s = (Date.now() - t0) / 1000, left = got > 5e7 ? Math.ceil((total - got) * s / got / 60) : 0;
         show(`<div><b>Adding ${n + 1} of ${todo.length}</b>${left ? ` · about ${left} min left` : ""}</div><progress max="1" value="${total ? got / total : 0}"></progress><div class="now">${esc(msg)}</div>`);
       };
+      logTry(`adding ${n + 1} of ${todo.length}: ${f.name.replace(/\.epub$/i, "")}`);
       try { await importEpub(f, status); done++; }
       catch (e) { errors.push(`${f.name}: ${e.message}`); if (/storage space/.test(e.message)) { full = true; break; } }
       before += f.size;
@@ -306,9 +311,9 @@ async function importFiles(fileList) {
 // so show a running clock: it proves the app is alive and says what is being waited for.
 let waiting = 0;
 // The last few import steps are kept on the device and shown on the setup screen, so a screenshot tells what went wrong.
-const APPV = "17";
-const logTry = (t) => save("tries", [...LS("tries", []), `${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ${t}`].slice(-5));
-if (/picker opened|received/.test(LS("tries", []).slice(-1)[0] || "")) logTry("app restarted before it finished");
+const APPV = "18";
+const logTry = (t) => save("tries", [...LS("tries", []).filter((x, i, a) => !(i === a.length - 1 && /^adding/.test(t) && / adding \d/.test(x))), `${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ${t}`].slice(-5));
+if (/picker opened|received|adding \d/.test(LS("tries", []).slice(-1)[0] || "")) logTry("app restarted before it finished");
 async function showDiag() {
   const el = $("#diag"); if (!el) return;
   let n = 0, size = 0, use = "?", cap = "?";

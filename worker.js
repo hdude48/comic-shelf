@@ -10,7 +10,7 @@ async function writeBlob(path, blob, id) {
   const h = await fh.createSyncAccessHandle();
   try {
     h.truncate(0);
-    const CH = 8 << 20;
+    const CH = 4 << 20;
     let off = 0, lastSent = 0;
     while (off < blob.size) {
       const buf = new Uint8Array(await blob.slice(off, off + CH).arrayBuffer());
